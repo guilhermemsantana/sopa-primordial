@@ -17,6 +17,8 @@ pub mod canal {
     pub const RAIO: u64 = 4;
     pub const FONTES: u64 = 5;
     pub const POSICAO: u64 = 6;
+    pub const QUEBRA: u64 = 7;
+    pub const SUMIDOURO: u64 = 8;
 }
 
 #[inline(always)]

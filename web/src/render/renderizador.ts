@@ -70,6 +70,43 @@ void main() {
   saida = vec4(v_cor * (nucleo * 0.9 + halo * (1.0 - nucleo)), nucleo);
 }`;
 
+/**
+ * Ligações covalentes: linhas entre as partículas ligadas. Usa os mesmos
+ * buffers de posição, agora por vértice, com um buffer de índices (pares).
+ */
+const VS_LIGACOES = `#version 300 es
+layout(location = 0) in float a_xAnt;
+layout(location = 1) in float a_yAnt;
+layout(location = 2) in float a_x;
+layout(location = 3) in float a_y;
+layout(location = 4) in uint a_tipo;
+uniform vec2 u_mundo;
+uniform vec2 u_desloc;
+uniform vec2 u_centro;
+uniform float u_ppu;
+uniform vec2 u_tela;
+uniform float u_alfa;
+uniform sampler2D u_cores;
+out vec3 v_cor;
+void main() {
+  vec2 ant = vec2(a_xAnt, a_yAnt);
+  vec2 atual = vec2(a_x, a_y);
+  vec2 d = atual - ant;
+  vec2 p = (abs(d.x) > 0.05 || abs(d.y) > 0.05) ? atual : mix(ant, atual, u_alfa);
+  vec2 px = (p * u_mundo + u_desloc - u_centro) * u_ppu;
+  gl_Position = vec4(px / (u_tela * 0.5) * vec2(1.0, -1.0), 0.0, 1.0);
+  v_cor = texelFetch(u_cores, ivec2(int(a_tipo), 0), 0).rgb;
+}`;
+
+const FS_LIGACOES = `#version 300 es
+precision mediump float;
+in vec3 v_cor;
+out vec4 saida;
+void main() {
+  // Clara e meio transparente: aparece sobre as bolinhas sem escondê-las.
+  saida = vec4(mix(v_cor, vec3(1.0), 0.45) * 0.8, 0.8);
+}`;
+
 const VS_FUNDO = `#version 300 es
 uniform vec4 u_ret;
 uniform vec2 u_centro;
@@ -151,6 +188,11 @@ export class Renderizador {
   private progF: WebGLProgram;
   private progC: WebGLProgram;
   private uC: Record<string, WebGLUniformLocation | null>;
+  private progL: WebGLProgram;
+  private uL: Record<string, WebGLUniformLocation | null>;
+  private vaoLig: WebGLVertexArrayObject;
+  private bufLig: WebGLBuffer;
+  private nLig = 0;
   private texCores: WebGLTexture;
   private texZonas: WebGLTexture;
   private temZonas = false;
@@ -183,6 +225,10 @@ export class Renderizador {
     this.uF = uniforms(gl, this.progF, ['u_ret', 'u_centro', 'u_ppu', 'u_tela', 'u_cor', 'u_zonas', 'u_usarZonas']);
     this.progC = compilar(gl, VS_FUNDO, FS_CLARAO);
     this.uC = uniforms(gl, this.progC, ['u_ret', 'u_centro', 'u_ppu', 'u_tela', 'u_forca']);
+    this.progL = compilar(gl, VS_LIGACOES, FS_LIGACOES);
+    this.uL = uniforms(gl, this.progL, ['u_mundo', 'u_desloc', 'u_centro', 'u_ppu', 'u_tela', 'u_alfa', 'u_cores']);
+    this.vaoLig = gl.createVertexArray()!;
+    this.bufLig = gl.createBuffer()!;
     this.texCores = gl.createTexture()!;
     this.texZonas = gl.createTexture()!;
     this.vao = gl.createVertexArray()!;
@@ -296,6 +342,13 @@ export class Renderizador {
     gl.bufferData(gl.ARRAY_BUFFER, f.energia, gl.STREAM_DRAW);
     this.n = f.n;
     this.epoca = f.epoca;
+    this.nLig = f.ligacoes.length;
+    if (this.nLig > 0) {
+      gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.bufLig);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, f.ligacoes, gl.STREAM_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+    }
     this.configurarVao();
   }
 
@@ -319,6 +372,20 @@ export class Renderizador {
     gl.enableVertexAttribArray(5);
     gl.vertexAttribPointer(5, 1, gl.UNSIGNED_BYTE, true, 0, 0);
     gl.vertexAttribDivisor(5, 1);
+
+    // Mesmos buffers, por vértice, para as linhas das ligações.
+    gl.bindVertexArray(this.vaoLig);
+    bufs.forEach((b, loc) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 1, gl.UNSIGNED_SHORT, true, 0, 0);
+      gl.vertexAttribDivisor(loc, 0);
+    });
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufTipo);
+    gl.enableVertexAttribArray(4);
+    gl.vertexAttribIPointer(4, 1, gl.UNSIGNED_BYTE, 0, 0);
+    gl.vertexAttribDivisor(4, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.bufLig);
     gl.bindVertexArray(null);
   }
 
@@ -368,17 +435,20 @@ export class Renderizador {
     }
     if (this.n === 0) return;
 
+    const alfa = Math.min(Math.max((agora - this.chegada) / this.intervalo, 0), 1);
     gl.useProgram(this.progP);
     gl.bindVertexArray(this.vao);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    const alfa = Math.min(Math.max((agora - this.chegada) / this.intervalo, 0), 1);
     gl.uniform2f(this.uP.u_mundo, w, h);
     gl.uniform2f(this.uP.u_centro, cam.cx, cam.cy);
     gl.uniform1f(this.uP.u_ppu, ppu);
     gl.uniform2f(this.uP.u_tela, tela[0], tela[1]);
     gl.uniform1f(this.uP.u_alfa, alfa);
-    gl.uniform1f(this.uP.u_raio, 4);
+    // As bolinhas são exageradas para aparecerem com o mundo inteiro na tela;
+    // no zoom, encolhem em direção ao tamanho físico (ligações ficam visíveis).
+    const encolher = Math.min(Math.max(Math.sqrt(cam.ppuBase / cam.ppu), 0.35), 1);
+    gl.uniform1f(this.uP.u_raio, 4 * encolher);
     gl.uniform1f(this.uP.u_raioMinPx, 1.3 * dpr);
     gl.uniform1f(this.uP.u_intensidadeHalo, 0.22);
     gl.activeTexture(gl.TEXTURE0);
@@ -389,6 +459,26 @@ export class Renderizador {
       for (let oy = y0; oy <= y1; oy++) {
         gl.uniform2f(this.uP.u_desloc, ox * w, oy * h);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.n);
+      }
+    }
+    if (this.nLig > 0) {
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      // Ligações por cima das bolinhas: mostram as cadeias e os lipídios.
+      gl.useProgram(this.progL);
+      gl.bindVertexArray(this.vaoLig);
+      gl.uniform2f(this.uL.u_mundo, w, h);
+      gl.uniform2f(this.uL.u_centro, cam.cx, cam.cy);
+      gl.uniform1f(this.uL.u_ppu, ppu);
+      gl.uniform2f(this.uL.u_tela, tela[0], tela[1]);
+      gl.uniform1f(this.uL.u_alfa, alfa);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.texCores);
+      gl.uniform1i(this.uL.u_cores, 0);
+      for (let ox = x0; ox <= x1; ox++) {
+        for (let oy = y0; oy <= y1; oy++) {
+          gl.uniform2f(this.uL.u_desloc, ox * w, oy * h);
+          gl.drawElements(gl.LINES, this.nLig, gl.UNSIGNED_INT, 0);
+        }
       }
     }
     const c = this.clarao;

@@ -15,6 +15,7 @@ use rayon::prelude::*;
 use crate::grid::Grid;
 use crate::mundo::{Mundo, Particulas};
 use crate::quimica::config::Fase;
+use crate::quimica::ligacoes::{self, NENHUMA};
 use crate::quimica::{MORTO, Quimica};
 use crate::regras::Regras;
 use crate::rng;
@@ -28,6 +29,8 @@ pub struct Ordenado {
     pub id: Vec<u32>,
     pub fx: Vec<f32>,
     pub fy: Vec<f32>,
+    /// Quantas ligações covalentes cada partícula tem (modo química).
+    pub nlig: Vec<u8>,
     /// Parceiro de reação escolhido (índice no vetor de partículas) e reação.
     pub cand_j: Vec<u32>,
     pub cand_r: Vec<u16>,
@@ -149,7 +152,16 @@ pub fn passo(m: &mut Mundo) {
         let ord = &mut m.ordenado;
         ord.reunir(grid, &m.p);
         let vivas = grid.indices.len();
-        let (ox, oy, ot, oid) = (&ord.x, &ord.y, &ord.tipo, &ord.id);
+        ord.nlig.clear();
+        if let Some(q) = q {
+            ord.nlig.extend(
+                grid.indices
+                    .iter()
+                    .map(|&i| ligacoes::quantas(q.lig[i as usize])),
+            );
+        }
+        let (ox, oy, ot, oid, onl) = (&ord.x, &ord.y, &ord.tipo, &ord.id, &ord.nlig);
+        let (px, py, pt) = (&m.p.x, &m.p.y, &m.p.tipo);
         let tabela = TabelaInteracao::nova(&m.regras, q);
         let nucleo = m.regras.fisica.raio_nucleo;
         let indices = &grid.indices;
@@ -169,6 +181,12 @@ pub fn passo(m: &mut Mundo) {
             .enumerate()
             .for_each(|(k, (fx_k, fy_k, cj_k, cr_k))| {
                 let (xi, yi, ti, idi) = (ox[k], oy[k], ot[k], oid[k]);
+                let i_orig = indices[k] as usize;
+                // Ligações desta partícula e se ela ainda tem vaga para outra.
+                let (lig_i, nl_i, vaga_i) = match q {
+                    Some(q) => (q.lig[i_orig], onl[k], onl[k] < q.tab.valencia[ti as usize]),
+                    None => ([NENHUMA; 2], 0, false),
+                };
                 let linha = tabela.linha(ti);
                 let (mut fx, mut fy) = (0.0f32, 0.0f32);
                 let mut melhor_u = f32::INFINITY;
@@ -202,8 +220,24 @@ pub fn passo(m: &mut Mundo) {
                                 let (xl, yl) = if idi < idj { (xi, yi) } else { (ox[j], oy[j]) };
                                 let cel = q.amb.celula(xl, yl);
                                 let nc = q.tab.num_celulas;
+                                let nl_j = onl[j];
+                                // Formar ligação: as duas com vaga e ainda não
+                                // ligadas entre si. Outras reações: as duas soltas.
+                                let pode_ligar = vaga_i
+                                    && nl_j < q.tab.valencia[ot[j] as usize]
+                                    && lig_i[0] != indices[j]
+                                    && lig_i[1] != indices[j];
+                                let pode_reagir = nl_i == 0 && nl_j == 0;
                                 let mut acum = 0.0;
                                 for &r in q.tab.do_par(ti, ot[j]) {
+                                    let ok = if q.tab.e_ligacao[r as usize] {
+                                        pode_ligar
+                                    } else {
+                                        pode_reagir
+                                    };
+                                    if !ok {
+                                        continue;
+                                    }
                                     acum += q.tab.prob[r as usize * nc + cel];
                                     if u < acum {
                                         melhor_u = u;
@@ -220,6 +254,45 @@ pub fn passo(m: &mut Mundo) {
                         let f = curva(d * par.inv_raio, par.forca, nucleo) * par.raio / d;
                         fx += dx * f;
                         fy += dy * f;
+                    }
+                }
+                // Ligações covalentes: mola até encostar e, se a vizinha for um
+                // elo do meio com rigidez, empurrão para a cadeia ficar reta.
+                if nl_i > 0
+                    && let Some(q) = q
+                {
+                    let ri = q.tab.raio[ti as usize];
+                    for &b in &lig_i {
+                        if b == NENHUMA {
+                            continue;
+                        }
+                        let b = b as usize;
+                        let tb = pt[b];
+                        let (dx, dy) = espaco.vetor(xi, yi, px[b], py[b]);
+                        let d = (dx * dx + dy * dy).sqrt().max(1e-3);
+                        let rb = q.tab.raio[tb as usize];
+                        let r0 = ri + rb;
+                        let tipo = q.tab.ligacao(ti, tb).expect("ligação válida");
+                        let f = q.tab.ligs[tipo].mola * (d - r0).clamp(-r0, 2.0 * r0) / d;
+                        fx += dx * f;
+                        fy += dy * f;
+                        let rig = q.tab.rigidez[tb as usize];
+                        if rig > 0.0 {
+                            for &c in &q.lig[b] {
+                                if c == NENHUMA || c as usize == i_orig {
+                                    continue;
+                                }
+                                let c = c as usize;
+                                let (ex, ey) = espaco.vetor(xi, yi, px[c], py[c]);
+                                let e = (ex * ex + ey * ey).sqrt().max(1e-3);
+                                let alvo = ri + 2.0 * rb + q.tab.raio[pt[c] as usize];
+                                if e < alvo {
+                                    let f = -rig * (alvo - e) / e;
+                                    fx += ex * f;
+                                    fy += ey * f;
+                                }
+                            }
+                        }
                     }
                 }
                 *fx_k = fx;
@@ -284,10 +357,17 @@ pub fn passo(m: &mut Mundo) {
             }
             let inv_m = 1.0 / massa;
             let mut amp = amplitude;
-            let mut fy = fy;
+            let (mut fx, mut fy) = (fx, fy);
             if let Some((q, ruido)) = &externo {
                 let c = q.amb.celula(*x, *y);
                 amp *= ruido[c];
+                // Adsorção: presa ao mineral, a molécula perde mobilidade.
+                let mob = q.tab.mobilidade[q.amb.zona[c] as usize * q.tab.n + tipo as usize];
+                if mob < 1.0 {
+                    amp *= mob;
+                    fx *= mob;
+                    fy *= mob;
+                }
                 let sup = q.amb.superficie;
                 if sup > 0.0 {
                     let f = &q.config().forcas;

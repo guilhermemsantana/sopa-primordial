@@ -14,9 +14,11 @@
 //! 3. A aplicação é sequencial, em ordem de índice, e só ela mexe no campo de
 //!    energia e cria ou mata partículas.
 
+pub mod agregados;
 pub mod ambiente;
 pub mod config;
 pub mod energia;
+pub mod ligacoes;
 pub mod metricas;
 pub mod propriedades;
 pub mod reacoes;
@@ -30,9 +32,14 @@ pub use reacoes::Tabelas;
 
 use crate::mundo::Particulas;
 use crate::rng;
+use ligacoes::NENHUMA;
 
 /// Tipo de uma partícula morta (vaga reaproveitável até a próxima compactação).
 pub const MORTO: u8 = 255;
+
+fn e_zero(v: &f64) -> bool {
+    *v == 0.0
+}
 
 /// Contabilidade de massa (Da) que entra e sai das partículas.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -46,6 +53,9 @@ pub struct Balanco {
     /// Foi para subprodutos não simulados (água, H2, resíduos); negativa se
     /// mais água foi consumida do que liberada.
     pub massa_implicita: f64,
+    /// Saiu por sumidouros (adsorção, sedimentação).
+    #[serde(default, skip_serializing_if = "e_zero")]
+    pub massa_removida: f64,
 }
 
 /// Parte da química que é estado (vai para o hash e para o snapshot).
@@ -55,6 +65,9 @@ pub struct EstadoQuimica {
     pub balanco: Balanco,
     /// Quantas vezes cada reação aconteceu.
     pub contagem_reacoes: Vec<u64>,
+    /// Por tipo de ligação: [formadas, quebradas].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contagem_ligacoes: Vec<[u64; 2]>,
     pub ultimo_raio: Option<Raio>,
 }
 
@@ -63,6 +76,8 @@ pub struct Quimica {
     pub estado: EstadoQuimica,
     /// Campo de energia livre (por célula do ambiente).
     pub energia: Vec<f32>,
+    /// Ligações covalentes de cada partícula (mesmo índice de `Particulas`).
+    pub lig: Vec<[u32; 2]>,
     // Derivados da configuração.
     pub amb: Ambiente,
     pub tab: Tabelas,
@@ -80,17 +95,39 @@ struct Nascimento {
     y: f32,
     vx: f32,
     vy: f32,
+    /// Liga-se à partícula do nascimento anterior (contas de um composto).
+    liga_anterior: bool,
+}
+
+/// Posições das contas de uma molécula em linha, a partir de (x, y), na
+/// direção `ang`, cada uma encostada na anterior.
+fn enfileirar(raio: &[f32], molde: &[u8], x: f32, y: f32, ang: f32) -> Vec<(f32, f32)> {
+    let (c, s) = (libm::cosf(ang), libm::sinf(ang));
+    let mut d = 0.0;
+    let mut out = Vec::with_capacity(molde.len());
+    for (k, &t) in molde.iter().enumerate() {
+        if k > 0 {
+            d += raio[molde[k - 1] as usize] + raio[t as usize];
+        }
+        out.push((x + d * c, y + d * s));
+    }
+    out
 }
 
 impl Quimica {
-    pub fn nova(estado: EstadoQuimica, energia: Vec<f32>) -> Self {
+    pub fn nova(estado: EstadoQuimica, energia: Vec<f32>, lig: Vec<[u32; 2]>) -> Self {
         let amb = Ambiente::novo(&estado.config);
         let tab = Tabelas::novas(&estado.config, &amb);
         let mut energia = energia;
         energia.resize(amb.num_celulas(), 0.0);
+        let mut estado = estado;
+        estado
+            .contagem_ligacoes
+            .resize(estado.config.ligacoes.len(), [0, 0]);
         Self {
             estado,
             energia,
+            lig,
             amb,
             tab,
             temp: Vec::new(),
@@ -106,6 +143,7 @@ impl Quimica {
 
     /// Prepara o tick: água das poças, energia, catalisadores e probabilidades.
     pub(crate) fn antes(&mut self, p: &Particulas, semente: u64, tick: u64) {
+        self.lig.resize(p.len(), [NENHUMA; 2]);
         self.amb.atualizar(tick);
         let raio = energia::atualizar(
             &mut self.energia,
@@ -124,8 +162,8 @@ impl Quimica {
         self.tab.atualizar_probabilidades(&self.amb, &self.energia);
     }
 
-    /// Aplica as reações escolhidas, fontes e escapes. Devolve se o layout mudou
-    /// (partículas compactadas).
+    /// Aplica as reações escolhidas, ligações, sumidouros, fontes e escapes.
+    /// Devolve se o layout mudou (partículas compactadas).
     pub(crate) fn resolver(
         &mut self,
         p: &mut Particulas,
@@ -134,30 +172,39 @@ impl Quimica {
         tick: u64,
     ) -> bool {
         let n = p.len();
+        self.lig.resize(n, [NENHUMA; 2]);
         self.usado.clear();
         self.usado.resize(n, false);
         let mut nascimentos: Vec<Nascimento> = Vec::new();
-        let mut mortos = 0usize;
         let nc = self.tab.num_celulas;
         for i in 0..n {
             let ti = p.tipo[i];
-            if ti == MORTO {
-                mortos += 1;
+            if ti == MORTO || self.usado[i] {
                 continue;
             }
-            if self.usado[i] {
-                continue;
-            }
+            let ligada = ligacoes::quantas(self.lig[i]) > 0;
             // Escape pelo topo (ex.: H2 perdido para o espaço).
             let (faixa, pe) = self.tab.escape[ti as usize];
             if pe > 0.0
+                && !ligada
                 && p.y[i] < faixa
                 && rng::uniforme(rng::contador(semente, tick, p.id[i], rng::canal::FONTES)) < pe
             {
                 self.estado.balanco.massa_escapada += self.tab.massa[ti as usize] as f64;
                 p.tipo[i] = MORTO;
-                mortos += 1;
                 continue;
+            }
+            // Sumidouro: a molécula inteira sai (adsorção, sedimentação).
+            if !self.tab.sumidouro[ti as usize].is_empty() {
+                let z = self.amb.zona[self.amb.celula(p.x[i], p.y[i])];
+                let u = rng::uniforme(rng::contador(semente, tick, p.id[i], rng::canal::SUMIDOURO));
+                let sai = self.tab.sumidouro[ti as usize]
+                    .iter()
+                    .any(|&(zs, prob)| zs == z && u < prob);
+                if sai {
+                    self.remover_molecula(p, i);
+                    continue;
+                }
             }
             // Reação de par (escolha mútua).
             let j = self.cand_j[i];
@@ -165,7 +212,14 @@ impl Quimica {
                 let j = j as usize;
                 if self.cand_j[j] == i as u32 && !self.usado[j] && p.tipo[j] != MORTO {
                     let r = self.cand_r[i] as usize;
-                    if self.aplicar(r, i, Some(j), p, &mut nascimentos, semente, tick) {
+                    let feita = if self.tab.reacoes[r].liga.is_some() {
+                        self.formar_ligacao(r, i, j, p)
+                    } else if !ligada && ligacoes::quantas(self.lig[j]) == 0 {
+                        self.aplicar(r, i, Some(j), p, &mut nascimentos, semente, tick)
+                    } else {
+                        false
+                    };
+                    if feita {
                         self.usado[i] = true;
                         self.usado[j] = true;
                         continue;
@@ -173,8 +227,9 @@ impl Quimica {
                 }
             }
             // Reação de uma molécula só (decomposição, fotólise, hidrólise).
+            // Monômeros presos numa cadeia ficam protegidos.
             let lista = &self.tab.uni[ti as usize];
-            if !lista.is_empty() {
+            if !lista.is_empty() && !ligada {
                 let c = self.amb.celula(p.x[i], p.y[i]);
                 let u = rng::uniforme(rng::contador(
                     semente,
@@ -198,13 +253,15 @@ impl Quimica {
                 }
             }
         }
-        let _ = mortos;
-        let mortos = p.tipo.iter().filter(|&&t| t == MORTO).count();
 
+        self.quebrar_ligacoes(p, semente, tick);
+
+        let mortos = p.tipo.iter().filter(|&&t| t == MORTO).count();
         self.injetar_fontes(&mut nascimentos, p, semente, tick, mortos);
 
         // Nascimentos ocupam vagas de mortos (em ordem de índice) ou vão para o fim.
         let mut cursor = 0usize;
+        let mut anterior = usize::MAX;
         for b in nascimentos {
             while cursor < p.len() && p.tipo[cursor] != MORTO {
                 cursor += 1;
@@ -212,6 +269,7 @@ impl Quimica {
             let id = *proximo_id;
             *proximo_id += 1;
             let inercia = self.tab.inercia[b.tipo as usize];
+            let vaga = cursor;
             if cursor < p.len() {
                 p.id[cursor] = id;
                 p.tipo[cursor] = b.tipo;
@@ -222,6 +280,7 @@ impl Quimica {
                 p.massa[cursor] = inercia;
                 p.energia[cursor] = 1.0;
                 p.idade[cursor] = 0;
+                self.lig[cursor] = [NENHUMA; 2];
                 cursor += 1;
             } else {
                 p.id.push(id);
@@ -233,16 +292,126 @@ impl Quimica {
                 p.massa.push(inercia);
                 p.energia.push(1.0);
                 p.idade.push(0);
+                self.lig.push([NENHUMA; 2]);
+                cursor = p.len();
             }
+            if b.liga_anterior && anterior != usize::MAX {
+                ligacoes::ligar(&mut self.lig, anterior, vaga);
+            }
+            anterior = vaga;
         }
 
         // Compacta quando há muitas vagas.
         let mortos = p.tipo.iter().filter(|&&t| t == MORTO).count();
         if mortos > 256 && mortos * 10 > p.len() {
-            compactar(p);
+            compactar(p, &mut self.lig);
             true
         } else {
             false
+        }
+    }
+
+    /// Tira a molécula de `i` inteira do mundo (sumidouro).
+    fn remover_molecula(&mut self, p: &mut Particulas, i: usize) {
+        let membros = ligacoes::molecula(&self.lig, i);
+        let massa = self.massa_molecula(p, &membros);
+        for &k in &membros {
+            p.tipo[k] = MORTO;
+            self.lig[k] = [NENHUMA; 2];
+            self.usado[k] = true;
+        }
+        self.estado.balanco.massa_removida += massa;
+    }
+
+    /// Massa (Da) de uma molécula: soma das contas menos o que as ligações liberaram.
+    pub fn massa_molecula(&self, p: &Particulas, membros: &[usize]) -> f64 {
+        let mut m: f64 = membros
+            .iter()
+            .map(|&k| self.tab.massa[p.tipo[k] as usize] as f64)
+            .sum();
+        for w in membros.windows(2) {
+            if let Some(l) = self.tab.ligacao(p.tipo[w[0]], p.tipo[w[1]]) {
+                m -= self.tab.ligs[l].massa;
+            }
+        }
+        m
+    }
+
+    /// Paga a energia de uma reação na célula `c`. Falha se não houver energia.
+    fn pagar_energia(&mut self, delta: f32, c: usize) -> bool {
+        let maximo = self.estado.config.energia.maximo;
+        if delta > 0.0 {
+            if self.energia[c] < delta {
+                return false;
+            }
+            self.energia[c] -= delta;
+        } else {
+            self.energia[c] = (self.energia[c] - delta).min(maximo);
+        }
+        true
+    }
+
+    /// Liga `i` e `j` (condensação), se as duas têm vaga e não são da mesma molécula.
+    fn formar_ligacao(&mut self, r: usize, i: usize, j: usize, p: &Particulas) -> bool {
+        let (ti, tj) = (p.tipo[i] as usize, p.tipo[j] as usize);
+        if ligacoes::quantas(self.lig[i]) >= self.tab.valencia[ti]
+            || ligacoes::quantas(self.lig[j]) >= self.tab.valencia[tj]
+            || ligacoes::mesma_molecula(&self.lig, i, j)
+        {
+            return false;
+        }
+        let c = self.amb.celula(p.x[i], p.y[i]);
+        let reacao = &self.tab.reacoes[r];
+        let (delta, k, massa) = (
+            reacao.delta_energia,
+            reacao.liga.expect("ligação") as usize,
+            reacao.massa_implicita,
+        );
+        if !self.pagar_energia(delta, c) {
+            return false;
+        }
+        ligacoes::ligar(&mut self.lig, i, j);
+        self.estado.balanco.massa_implicita += massa;
+        self.estado.contagem_ligacoes[k][0] += 1;
+        true
+    }
+
+    /// Hidrólise (e fotólise) de ligações. Cada ligação é sorteada uma vez,
+    /// pela ponta de menor índice, em ordem de índice.
+    fn quebrar_ligacoes(&mut self, p: &Particulas, semente: u64, tick: u64) {
+        let nc = self.tab.num_celulas;
+        for i in 0..p.len() {
+            if p.tipo[i] == MORTO {
+                continue;
+            }
+            for s in 0..2 {
+                let j = self.lig[i][s];
+                if j == NENHUMA || (j as usize) < i {
+                    continue;
+                }
+                let j = j as usize;
+                let Some(k) = self.tab.ligacao(p.tipo[i], p.tipo[j]) else {
+                    continue;
+                };
+                let r = self.tab.ligs[k].r_quebra as usize;
+                let c = self.amb.celula(p.x[i], p.y[i]);
+                let prob = self.tab.prob[r * nc + c];
+                if prob <= 0.0 {
+                    continue;
+                }
+                let u = rng::uniforme(rng::par(
+                    semente,
+                    tick,
+                    p.id[i],
+                    p.id[j],
+                    rng::canal::QUEBRA,
+                ));
+                if u < prob && self.pagar_energia(self.tab.reacoes[r].delta_energia, c) {
+                    ligacoes::desligar(&mut self.lig, i, j);
+                    self.estado.balanco.massa_implicita -= self.tab.ligs[k].massa;
+                    self.estado.contagem_ligacoes[k][1] += 1;
+                }
+            }
         }
     }
 
@@ -257,17 +426,11 @@ impl Quimica {
         semente: u64,
         tick: u64,
     ) -> bool {
-        let reacao = &self.tab.reacoes[r];
         let c = self.amb.celula(p.x[i], p.y[i]);
-        let maximo = self.estado.config.energia.maximo;
-        if reacao.delta_energia > 0.0 {
-            if self.energia[c] < reacao.delta_energia {
-                return false;
-            }
-            self.energia[c] -= reacao.delta_energia;
-        } else {
-            self.energia[c] = (self.energia[c] - reacao.delta_energia).min(maximo);
+        if !self.pagar_energia(self.tab.reacoes[r].delta_energia, c) {
+            return false;
         }
+        let reacao = &self.tab.reacoes[r];
         // Vagas dos reagentes, na ordem da reação.
         let vagas: Vec<usize> = match j {
             Some(j) if p.tipo[i] == reacao.a => vec![i, j],
@@ -311,6 +474,7 @@ impl Quimica {
                     y: (by + d * libm::sinf(ang)).clamp(0.0, altura),
                     vx,
                     vy,
+                    liga_anterior: false,
                 });
             }
         }
@@ -356,72 +520,134 @@ impl Quimica {
             {
                 quantas += 1;
             }
-            let t = cfg.indice_especie(&inj.especie).expect("validado");
+            let molde = cfg.molde(&inj.especie).expect("validado");
+            let massa = self.massa_molde(&molde);
             for q in 0..quantas {
                 let bits = rng::contador(semente, tick, base + 1 + q, rng::canal::FONTES ^ 0xF1);
                 let c = celulas[((bits >> 32) as usize * celulas.len()) >> 32];
                 let (cx, cy) = (c as u32 % self.amb.colunas, c as u32 / self.amb.colunas);
                 let fx = rng::uniforme(bits);
                 let fy = rng::uniforme(bits.rotate_left(24));
-                nascimentos.push(Nascimento {
-                    tipo: t,
-                    x: (cx as f32 + fx) * self.amb.tam_x,
-                    y: (cy as f32 + fy) * self.amb.tam_y,
-                    vx: 0.0,
-                    vy: 0.0,
-                });
-                self.estado.balanco.massa_injetada += self.tab.massa[t as usize] as f64;
+                let ang = core::f32::consts::TAU * rng::uniforme(bits.rotate_left(48));
+                let x0 = (cx as f32 + fx) * self.amb.tam_x;
+                let y0 = (cy as f32 + fy) * self.amb.tam_y;
+                let pos = enfileirar(&self.tab.raio, &molde, x0, y0, ang);
+                for (k, (&t, (x, y))) in molde.iter().zip(pos).enumerate() {
+                    nascimentos.push(Nascimento {
+                        tipo: t,
+                        x: x.clamp(0.0, cfg.mundo.largura),
+                        y: y.clamp(0.0, cfg.mundo.altura),
+                        vx: 0.0,
+                        vy: 0.0,
+                        liga_anterior: k > 0,
+                    });
+                }
+                self.estado.balanco.massa_injetada += massa;
             }
         }
     }
 
+    /// Massa (Da) de uma molécula feita pelo molde (contas ligadas em cadeia).
+    pub fn massa_molde(&self, molde: &[u8]) -> f64 {
+        let mut m: f64 = molde
+            .iter()
+            .map(|&t| self.tab.massa[t as usize] as f64)
+            .sum();
+        for w in molde.windows(2) {
+            if let Some(l) = self.tab.ligacao(w[0], w[1]) {
+                m -= self.tab.ligs[l].massa;
+            }
+        }
+        m
+    }
+
     /// Intervenção: coloca `quantidade` moléculas num disco (gravada na cadeia).
+    /// `molde` são as espécies das contas (uma, ou várias para um composto).
     #[allow(clippy::too_many_arguments)]
     pub fn injetar(
         &mut self,
         p: &mut Particulas,
         proximo_id: &mut u32,
-        especie: u8,
+        molde: &[u8],
         quantidade: u32,
         centro: (f32, f32),
         raio: f32,
         semente: u64,
         tick: u64,
     ) {
-        let cfg = &self.estado.config;
-        let (largura, altura) = (cfg.mundo.largura, cfg.mundo.altura);
+        let (largura, altura) = (
+            self.estado.config.mundo.largura,
+            self.estado.config.mundo.altura,
+        );
+        self.lig.resize(p.len(), [NENHUMA; 2]);
+        let massa = self.massa_molde(molde);
         for q in 0..quantidade {
             let bits = rng::contador(semente, tick, q, rng::canal::POSICAO ^ 0x1717);
             let ang = core::f32::consts::TAU * rng::uniforme(bits);
             let d = raio * rng::uniforme(bits.rotate_left(24)).sqrt();
-            let id = *proximo_id;
-            *proximo_id += 1;
-            p.id.push(id);
-            p.tipo.push(especie);
-            p.x.push((centro.0 + d * libm::cosf(ang)).rem_euclid(largura));
-            p.y.push((centro.1 + d * libm::sinf(ang)).clamp(0.0, altura));
-            p.vx.push(0.0);
-            p.vy.push(0.0);
-            p.massa.push(self.tab.inercia[especie as usize]);
-            p.energia.push(1.0);
-            p.idade.push(0);
-            self.estado.balanco.massa_injetada += self.tab.massa[especie as usize] as f64;
+            let giro = core::f32::consts::TAU * rng::uniforme(bits.rotate_left(48));
+            let x0 = centro.0 + d * libm::cosf(ang);
+            let y0 = centro.1 + d * libm::sinf(ang);
+            let pos = enfileirar(&self.tab.raio, molde, x0, y0, giro);
+            for (k, (&t, (x, y))) in molde.iter().zip(pos).enumerate() {
+                let id = *proximo_id;
+                *proximo_id += 1;
+                p.id.push(id);
+                p.tipo.push(t);
+                p.x.push(x.clamp(0.0, largura));
+                p.y.push(y.clamp(0.0, altura));
+                p.vx.push(0.0);
+                p.vy.push(0.0);
+                p.massa.push(self.tab.inercia[t as usize]);
+                p.energia.push(1.0);
+                p.idade.push(0);
+                self.lig.push([NENHUMA; 2]);
+                if k > 0 {
+                    let n = p.len();
+                    ligacoes::ligar(&mut self.lig, n - 2, n - 1);
+                }
+            }
+            self.estado.balanco.massa_injetada += massa;
         }
     }
 
-    /// Massa (Da) somada das partículas vivas.
+    /// Massa (Da) somada das partículas vivas, descontando o que as ligações
+    /// liberaram ao se formar.
     pub fn massa_particulas(&self, p: &Particulas) -> f64 {
-        p.tipo
+        let mut m: f64 = p
+            .tipo
             .iter()
             .filter(|&&t| t != MORTO)
             .map(|&t| self.tab.massa[t as usize] as f64)
-            .sum()
+            .sum();
+        for (i, l) in self.lig.iter().enumerate() {
+            for &j in l {
+                if j != NENHUMA && (j as usize) > i {
+                    let k = self
+                        .tab
+                        .ligacao(p.tipo[i], p.tipo[j as usize])
+                        .expect("ligação válida");
+                    m -= self.tab.ligs[k].massa;
+                }
+            }
+        }
+        m
     }
 }
 
-/// Remove as partículas mortas mantendo a ordem das vivas.
-pub fn compactar(p: &mut Particulas) {
+/// Remove as partículas mortas mantendo a ordem das vivas (e reaponta as ligações).
+pub fn compactar(p: &mut Particulas, lig: &mut Vec<[u32; 2]>) {
     let manter: Vec<bool> = p.tipo.iter().map(|&t| t != MORTO).collect();
+    let mut novo = vec![NENHUMA; manter.len()];
+    let mut k = 0u32;
+    for (i, &m) in manter.iter().enumerate() {
+        if m {
+            novo[i] = k;
+            k += 1;
+        }
+    }
+    lig.resize(manter.len(), [NENHUMA; 2]);
+    ligacoes::reindexar(lig, &manter, &novo);
     macro_rules! filtrar {
         ($($c:ident),*) => {$(
             let mut k = 0;

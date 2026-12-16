@@ -43,6 +43,18 @@ pub fn hash_estado(m: &Mundo) -> [u8; 32] {
         for v in &q.energia {
             h.update(&v.to_bits().to_le_bytes());
         }
+        // Ligações só entram se existirem, para não mudar o hash de mundos sem elas.
+        if q.lig
+            .iter()
+            .any(|l| l[0] != crate::quimica::ligacoes::NENHUMA)
+        {
+            h.update(b"LIGACOES");
+            h.update(&(q.lig.len() as u64).to_le_bytes());
+            for l in &q.lig {
+                h.update(&l[0].to_le_bytes());
+                h.update(&l[1].to_le_bytes());
+            }
+        }
     }
     *h.finalize().as_bytes()
 }

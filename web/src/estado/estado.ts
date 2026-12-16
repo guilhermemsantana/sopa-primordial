@@ -30,6 +30,10 @@ export const metricas = signal<Metricas | null>(null);
 export interface Ponto {
   tick: number;
   grupos: number[];
+  /** Maior cadeia de cada polímero (na ordem de `Metricas.polimeros`). */
+  maiorCadeia: number[];
+  /** Lipídios dentro de agregados. */
+  lipidiosAgregados: number;
 }
 export const MAX_PONTOS = 600;
 export const serie = signal<Ponto[]>([]);
@@ -40,7 +44,15 @@ export function registrarMetricas(m: Metricas) {
   const anterior = serie.value;
   // Tick voltou (outro mundo ou replay): recomeça a série.
   const base = anterior.length && anterior[anterior.length - 1].tick > m.tick ? [] : anterior;
-  serie.value = [...base.slice(-(MAX_PONTOS - 1)), { tick: m.tick, grupos }];
+  serie.value = [
+    ...base.slice(-(MAX_PONTOS - 1)),
+    {
+      tick: m.tick,
+      grupos,
+      maiorCadeia: m.polimeros.map((p) => p.maior),
+      lipidiosAgregados: Math.round(m.lipidios.lipidios * m.lipidios.fracao_agregada),
+    },
+  ];
   metricas.value = m;
 }
 

@@ -32,6 +32,21 @@ describe('decodificarFrame', () => {
     expect(f.energia[4]).toBe(200);
   });
 
+  it('lê as ligações depois do corpo, mesmo desalinhadas', () => {
+    const n = 3; // 32 + 18 bytes: as ligações começam fora do múltiplo de 4
+    const corpo = montar(n);
+    const buf = new ArrayBuffer(corpo.byteLength + 4 + 16);
+    new Uint8Array(buf).set(new Uint8Array(corpo));
+    const dv = new DataView(buf);
+    dv.setUint16(2, 1, true);
+    const o = corpo.byteLength;
+    dv.setUint32(o, 2, true);
+    [0, 1, 1, 2].forEach((v, k) => dv.setUint32(o + 4 + 4 * k, v, true));
+    const f = decodificarFrame(buf);
+    expect(Array.from(f.ligacoes)).toEqual([0, 1, 1, 2]);
+    expect(() => decodificarFrame(buf.slice(0, buf.byteLength - 4))).toThrow();
+  });
+
   it('rejeita frame truncado ou com magia errada', () => {
     expect(() => decodificarFrame(montar(5).slice(0, 40))).toThrow();
     const ruim = montar(1);

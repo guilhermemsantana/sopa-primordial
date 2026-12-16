@@ -84,6 +84,8 @@ table.zonas { width: 100%; border-collapse: collapse; font-variant-numeric: tabu
 .zonas th, .zonas td { padding: 3px 4px; text-align: right; }
 .zonas td:first-child { text-align: left; color: var(--fraco); }
 .zonas th i { margin: 0; }
+.cadeias th, .cadeias td { padding: 3px 2px; font-size: 12px; }
+.cadeias th { font-weight: 500; color: var(--fraco); }
 .nota { color: var(--fraco); font-size: 12px; margin: 0 0 8px; }
 .intervencao { display: flex; gap: 6px; }
 .intervencao select, .intervencao input {

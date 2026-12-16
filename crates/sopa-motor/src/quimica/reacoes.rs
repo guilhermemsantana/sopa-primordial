@@ -4,6 +4,8 @@
 //! × fator da zona × UV (se fotoquímica) × água^expoente × catalisadores.
 //! Reações endérgicas só acontecem onde há energia local para pagar o custo.
 
+use std::collections::BTreeMap;
+
 use super::ambiente::{Ambiente, POCA};
 use super::config::{ConfigQuimica, Fase};
 
@@ -19,6 +21,9 @@ pub struct Reacao {
     /// (negativa se a reação consome água, por exemplo).
     pub massa_implicita: f64,
     pub delta_energia: f32,
+    /// Forma (ou quebra, se `quebra`) uma ligação deste tipo, sem trocar espécies.
+    pub liga: Option<u8>,
+    pub quebra: bool,
     catalisadores: Vec<(usize, f32)>,
     expoente_agua: f32,
     /// Parte da probabilidade que não muda com o tempo, por célula.
@@ -51,6 +56,66 @@ pub struct Tabelas {
     pub num_celulas: usize,
     /// Escape no topo: (faixa, probabilidade) por espécie.
     pub escape: Vec<(f32, f32)>,
+    /// Ligações covalentes.
+    pub valencia: Vec<u8>,
+    pub rigidez: Vec<f32>,
+    /// Tipo de ligação entre as espécies a e b: `tipo_lig[a * n + b]` (u8::MAX = nenhuma).
+    pub tipo_lig: Vec<u8>,
+    pub ligs: Vec<TipoLigacao>,
+    /// Se a reação forma ligação (por índice de reação).
+    pub e_ligacao: Vec<bool>,
+    /// Mobilidade (1 − adsorção) por zona e espécie: `mobilidade[zona * n + tipo]`.
+    pub mobilidade: Vec<f32>,
+    /// Sumidouros: (zona, probabilidade) por espécie.
+    pub sumidouro: Vec<Vec<(u8, f32)>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TipoLigacao {
+    pub mola: f32,
+    /// Massa (Da) liberada ao formar e consumida ao quebrar.
+    pub massa: f64,
+    /// Índice da reação de quebra em `reacoes`.
+    pub r_quebra: u16,
+}
+
+/// Campos comuns de uma taxa (reação ou ligação).
+struct Taxa<'a> {
+    probabilidade: f32,
+    energia_ativacao: f32,
+    delta_energia: f32,
+    catalisadores: &'a BTreeMap<String, f32>,
+    zonas: &'a BTreeMap<String, f32>,
+    uv: bool,
+    expoente_agua: f32,
+}
+
+impl<'a> From<&'a super::config::CfgTaxa> for Taxa<'a> {
+    fn from(t: &'a super::config::CfgTaxa) -> Self {
+        Self {
+            probabilidade: t.probabilidade,
+            energia_ativacao: t.energia_ativacao,
+            delta_energia: t.delta_energia,
+            catalisadores: &t.catalisadores,
+            zonas: &t.zonas,
+            uv: t.uv,
+            expoente_agua: t.expoente_agua,
+        }
+    }
+}
+
+impl<'a> From<&'a super::config::CfgReacao> for Taxa<'a> {
+    fn from(t: &'a super::config::CfgReacao) -> Self {
+        Self {
+            probabilidade: t.probabilidade,
+            energia_ativacao: t.energia_ativacao,
+            delta_energia: t.delta_energia,
+            catalisadores: &t.catalisadores,
+            zonas: &t.zonas,
+            uv: t.uv,
+            expoente_agua: t.expoente_agua,
+        }
+    }
 }
 
 impl Tabelas {
@@ -85,7 +150,42 @@ impl Tabelas {
         }
         let nc = amb.num_celulas();
         let t_ref = cfg.fisica.temperatura_referencia;
-        let reacoes: Vec<Reacao> = cfg
+        let compilar = |t: Taxa, a: u8, b: Option<u8>, produtos: Vec<u8>, massa_implicita: f64| {
+            let estatica = (0..nc)
+                .map(|c| {
+                    let temp = amb.temperatura[c];
+                    let arrhenius =
+                        libm::expf(-t.energia_ativacao / R * (1.0 / temp - 1.0 / t_ref));
+                    let zona = super::config::ZONAS[amb.zona[c] as usize];
+                    let fz = t.zonas.get(zona).copied().unwrap_or(1.0);
+                    let uv = if t.uv { amb.uv[c] } else { 1.0 };
+                    // A água fora das poças não muda: entra já aqui.
+                    let agua = if amb.zona[c] != POCA && t.expoente_agua != 0.0 {
+                        libm::powf(amb.agua[c].max(1e-3), t.expoente_agua)
+                    } else {
+                        1.0
+                    };
+                    t.probabilidade * arrhenius * fz * uv * agua
+                })
+                .collect();
+            Reacao {
+                a,
+                b,
+                produtos,
+                massa_implicita,
+                delta_energia: t.delta_energia,
+                liga: None,
+                quebra: false,
+                catalisadores: t
+                    .catalisadores
+                    .iter()
+                    .map(|(c, &f)| (indice_cat[idx(c) as usize] as usize, f))
+                    .collect(),
+                expoente_agua: t.expoente_agua,
+                estatica,
+            }
+        };
+        let mut reacoes: Vec<Reacao> = cfg
             .reacoes
             .iter()
             .map(|r| {
@@ -94,43 +194,67 @@ impl Tabelas {
                     .iter()
                     .map(|(s, &q)| cfg.massa_subproduto(s).expect("validado") as f64 * q as f64)
                     .sum();
-                let estatica = (0..nc)
-                    .map(|c| {
-                        let t = amb.temperatura[c];
-                        let arrhenius =
-                            libm::expf(-r.energia_ativacao / R * (1.0 / t - 1.0 / t_ref));
-                        let zona = super::config::ZONAS[amb.zona[c] as usize];
-                        let fz = r.zonas.get(zona).copied().unwrap_or(1.0);
-                        let uv = if r.uv { amb.uv[c] } else { 1.0 };
-                        // A água fora das poças não muda: entra já aqui.
-                        let agua = if amb.zona[c] != POCA && r.expoente_agua != 0.0 {
-                            libm::powf(amb.agua[c].max(1e-3), r.expoente_agua)
-                        } else {
-                            1.0
-                        };
-                        r.probabilidade * arrhenius * fz * uv * agua
-                    })
-                    .collect();
-                Reacao {
-                    a: idx(&r.reagentes[0]),
-                    b: r.reagentes.get(1).map(|s| idx(s)),
-                    produtos: r.produtos.iter().map(|s| idx(s)).collect(),
+                compilar(
+                    Taxa::from(r),
+                    idx(&r.reagentes[0]),
+                    r.reagentes.get(1).map(|s| idx(s)),
+                    r.produtos.iter().map(|s| idx(s)).collect(),
                     massa_implicita,
-                    delta_energia: r.delta_energia,
-                    catalisadores: r
-                        .catalisadores
-                        .iter()
-                        .map(|(c, &f)| (indice_cat[idx(c) as usize] as usize, f))
-                        .collect(),
-                    expoente_agua: r.expoente_agua,
-                    estatica,
-                }
+                )
             })
             .collect();
+
+        // Ligações: uma reação de formação por par de espécies e uma de quebra.
+        let mut tipo_lig = vec![u8::MAX; n * n];
+        let mut ligs = Vec::new();
+        for (k, l) in cfg.ligacoes.iter().enumerate() {
+            let massa = cfg.massa_ligacao(l);
+            let esp: Vec<u8> = l.especies.iter().map(|e| idx(e)).collect();
+            for (x, &a) in esp.iter().enumerate() {
+                for &b in &esp[x..] {
+                    tipo_lig[a as usize * n + b as usize] = k as u8;
+                    tipo_lig[b as usize * n + a as usize] = k as u8;
+                    if let Some(f) = &l.formacao {
+                        let mut r = compilar(Taxa::from(f), a, Some(b), vec![a, b], massa);
+                        r.liga = Some(k as u8);
+                        reacoes.push(r);
+                    }
+                }
+            }
+            let mut r = compilar(Taxa::from(&l.quebra), esp[0], None, Vec::new(), -massa);
+            r.liga = Some(k as u8);
+            r.quebra = true;
+            ligs.push(TipoLigacao {
+                mola: l.mola,
+                massa,
+                r_quebra: reacoes.len() as u16,
+            });
+            reacoes.push(r);
+        }
+        assert!(reacoes.len() < u16::MAX as usize, "reações demais");
+        let mut mobilidade = vec![1.0f32; super::config::ZONAS.len() * n];
+        for (z, nome) in super::config::ZONAS.iter().enumerate() {
+            if let Some(props) = cfg.ambiente.zonas.get(*nome) {
+                for (t, e) in cfg.especies.iter().enumerate() {
+                    if let Some(a) = props.adsorcao.get(&e.grupo) {
+                        mobilidade[z * n + t] = 1.0 - a;
+                    }
+                }
+            }
+        }
+        let e_ligacao: Vec<bool> = reacoes.iter().map(|r| r.liga.is_some()).collect();
+        let mut sumidouro = vec![Vec::new(); n];
+        for s in &cfg.sumidouros {
+            let z = super::ambiente::indice_zona(&s.zona).expect("validado");
+            sumidouro[idx(&s.especie) as usize].push((z, s.probabilidade));
+        }
 
         let mut por_par: Vec<Vec<u16>> = vec![Vec::new(); n * n];
         let mut uni = vec![Vec::new(); n];
         for (k, r) in reacoes.iter().enumerate() {
+            if r.quebra {
+                continue;
+            }
             match r.b {
                 Some(b) => {
                     let (a, b) = (r.a as usize, b as usize);
@@ -170,6 +294,13 @@ impl Tabelas {
             indice_cat,
             num_celulas: nc,
             escape,
+            valencia: cfg.especies.iter().map(|e| e.valencia).collect(),
+            rigidez: cfg.especies.iter().map(|e| e.rigidez).collect(),
+            tipo_lig,
+            ligs,
+            sumidouro,
+            e_ligacao,
+            mobilidade,
         }
     }
 
@@ -178,6 +309,13 @@ impl Tabelas {
     pub fn do_par(&self, a: u8, b: u8) -> &[u16] {
         let (i, q) = self.pares[a as usize * self.n + b as usize];
         &self.lista_pares[i as usize..(i + q) as usize]
+    }
+
+    /// Tipo de ligação entre as espécies `a` e `b`.
+    #[inline(always)]
+    pub fn ligacao(&self, a: u8, b: u8) -> Option<usize> {
+        let k = self.tipo_lig[a as usize * self.n + b as usize];
+        (k != u8::MAX).then_some(k as usize)
     }
 
     pub fn tem_par(&self, a: u8, b: u8) -> bool {

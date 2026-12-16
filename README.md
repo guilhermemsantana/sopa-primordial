@@ -123,7 +123,79 @@ As taxas são **comprimidas**: a ordem relativa entre reações rápidas e lenta
 preservada, os valores absolutos não. Cada reação e espécie do TOML tem uma
 justificativa com a referência da química real.
 
-### Modo de desenvolvimento (hot reload na interface)
+## Polímeros e lipídios (etapa 2, fase 1b)
+
+Moléculas agora podem se ligar umas às outras por **ligações covalentes**: cada
+partícula tem uma valência (0 a 2) e a ligação é uma mola que mantém as duas
+encostadas. Com valência no máximo 2, toda molécula é uma cadeia linear, e a
+ordem das partículas ao longo das ligações é a **sequência**.
+
+| Tipo de ligação | Entre | Onde se forma | Onde quebra |
+| --- | --- | --- | --- |
+| `fosfodiester` (RNA) | AMP, GMP, CMP, UMP | poças secando e argila (montmorilonita, Ferris) | em água livre, mais no calor; protegida na argila |
+| `peptidica` | glicina, alanina, serina | poças secando e argila | bem mais devagar que o RNA |
+| `carbono_carbono` | contas do ácido graxo | não se forma (o ácido graxo chega pronto) | não quebra |
+
+Formar uma ligação libera uma água (condensação) e quebrar consome uma, então a
+massa continua fechando. A taxa de formação cai com (atividade da água)⁻⁴:
+mais de 100 vezes menor no mar do que numa poça seca.
+
+Os **ácidos graxos** (ácido decanoico, C10) são três partículas ligadas: uma
+cabeça polar (verde-água) e duas contas de cauda hidrofóbica (creme). Chegam
+pelas fontes hidrotermais (síntese do tipo Fischer–Tropsch) e, mais devagar,
+por meteoritos nas poças; saem por sedimentação. Ninguém manda as caudas se
+juntarem: a atração hidrofóbica entre caudas e a repulsão entre cauda e água
+bastam para formar **micelas** com as caudas por dentro. Testei também o modelo
+de duas contas (cabeça + uma cauda): ele quase não agrega, como prevê a
+literatura de modelos grosseiros (Cooke–Deserno), então o padrão é três.
+
+A argila **adsorve** nucleotídeos (pontes de Mg²⁺ com o fosfato): eles perdem
+mobilidade lá e se acumulam no sedimento, onde as cadeias ficam protegidas da
+hidrólise.
+
+### O que observar
+
+- No painel, a seção **Polímeros e lipídios**: maior cadeia de RNA e de
+  peptídeo ao longo do tempo, lipídios em agregados e uma tabela com as cadeias
+  de 8 ou mais elos por zona (poça, argila, mar).
+- Dê zoom (roda do mouse) perto das fontes: os ácidos graxos aparecem como três
+  bolinhas ligadas por um traço, e as micelas como aglomerados com as cabeças
+  verdes por fora. As bolinhas encolhem no zoom para as ligações aparecerem.
+- Peptídeos de 8+ elos aparecem sozinhos nas poças e na argila.
+- O RNA também cresce sozinho: entre ~90 e ~150 mil ticks surgem cadeias de 8
+  a 16 elos na argila e nas poças, e quase nunca no mar aberto. Para isso o
+  tempo da rota até os nucleotídeos está comprimido (taxas marcadas com "Tempo
+  comprimido" na `justificativa` do TOML), e os nucleotídeos têm carga efetiva
+  -1, porque com -2 a repulsão elétrica impedia que se encostassem.
+- Para acelerar ainda mais, injete nucleotídeos na argila: escolha **CMP** em
+  Intervenção, quantidade 300, clique em **Injetar** e depois na faixa marrom
+  sob as poças. Em ~10 mil ticks aparecem cadeias de 10 a 16 elos. A
+  intervenção fica gravada na cadeia de eventos.
+
+### Parâmetros para ajustar
+
+| Se... | Ajuste |
+| --- | --- |
+| o RNA não cresce | a `carga` dos nucleotídeos (AMP, GMP, CMP, UMP), `[[ligacao]] fosfodiester` → `[ligacao.formacao] probabilidade`, ou a oferta de nucleotídeos (`nucleosideo_c`, `ureia`, `formacao_cianamida`) |
+| as cadeias quebram rápido demais | `[ligacao.quebra] probabilidade` de cada ligação |
+| lipídios demais (fica lento) | `[[injecao]] acido_graxo` ou os `[[sumidouro]]` |
+| as micelas não se formam | `[forcas] hidrofobica` ou a `rigidez` da espécie `cauda` |
+
+Bancada de lipídios, sem interface (compara 3 e 2 contas):
+
+```sh
+cargo run --release -p sopa-motor --example lipidios -- 400 6000 150 3
+cargo run --release -p sopa-motor --example lipidios -- 400 6000 150 2
+```
+
+Química sem interface (a segunda linha com intervenção):
+
+```sh
+cargo run --release -p sopa-motor --example quimica -- config/terra-primitiva.toml 150000 30000
+INJETAR=CMP,300,200,280,80,1000 cargo run --release -p sopa-motor --example quimica -- config/terra-primitiva.toml 30000 10000
+```
+
+## Modo de desenvolvimento (hot reload na interface)
 
 Em dois terminais:
 
@@ -156,6 +228,10 @@ Os testes mais importantes:
   água livre que no seco; sem energia local nenhuma reação endérgica acontece;
   toda reação e a simulação inteira conservam massa; a química é determinística
   com 1 ou 8 threads.
+- `crates/sopa-motor/tests/ligacoes.rs`: o RNA se forma na secagem e quase não
+  em água livre; um dímero hidrolisa mais em água livre; ligações respeitam a
+  valência, são simétricas e nunca fecham ciclos; a massa se conserva com
+  ligações; ácidos graxos soltos formam agregados com as caudas por dentro.
 
 O relatório do benchmark fica em `target/criterion/report/index.html`.
 

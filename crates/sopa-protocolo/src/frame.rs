@@ -10,6 +10,9 @@
 //!   u16[n] y quantizado
 //!   u8[n]  tipo
 //!   u8[n]  energia quantizada (para brilho)
+//! ligações (só com a flag FLAG_LIGACOES)
+//!   u32    número de ligações m
+//!   u32[2m] pares (a, b) de índices de partículas no frame
 //! ```
 //!
 //! As partículas vão sempre na ordem de id. Quando a época do layout muda
@@ -20,6 +23,8 @@ pub const VERSAO_FRAME: u8 = 1;
 pub const TAM_CABECALHO: usize = 32;
 /// Bytes por partícula no corpo.
 pub const BYTES_POR_PARTICULA: usize = 6;
+/// O frame traz a lista de ligações covalentes depois do corpo.
+pub const FLAG_LIGACOES: u16 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cabecalho {
@@ -40,6 +45,8 @@ pub struct Colunas<'a> {
     pub energia: &'a [f32],
     /// Energia que corresponde ao brilho máximo (255).
     pub energia_max: f32,
+    /// Ligações (pares de índices). Vazio = sem a seção de ligações.
+    pub ligacoes: &'a [[u32; 2]],
 }
 
 #[inline(always)]
@@ -55,7 +62,12 @@ pub fn codificar(cab: Cabecalho, c: &Colunas) -> Vec<u8> {
     let mut out = Vec::with_capacity(TAM_CABECALHO + n * BYTES_POR_PARTICULA);
     out.push(MAGIA);
     out.push(VERSAO_FRAME);
-    out.extend_from_slice(&cab.flags.to_le_bytes());
+    let flags = if c.ligacoes.is_empty() {
+        cab.flags & !FLAG_LIGACOES
+    } else {
+        cab.flags | FLAG_LIGACOES
+    };
+    out.extend_from_slice(&flags.to_le_bytes());
     out.extend_from_slice(&cab.seq.to_le_bytes());
     out.extend_from_slice(&cab.tick.to_le_bytes());
     out.extend_from_slice(&(n as u32).to_le_bytes());
@@ -80,6 +92,13 @@ pub fn codificar(cab: Cabecalho, c: &Colunas) -> Vec<u8> {
             .iter()
             .map(|&e| ((e * inv).clamp(0.0, 1.0) * 255.0).round() as u8),
     );
+    if !c.ligacoes.is_empty() {
+        out.extend_from_slice(&(c.ligacoes.len() as u32).to_le_bytes());
+        for l in c.ligacoes {
+            out.extend_from_slice(&l[0].to_le_bytes());
+            out.extend_from_slice(&l[1].to_le_bytes());
+        }
+    }
     out
 }
 
@@ -91,6 +110,7 @@ pub struct FrameDecodificado {
     pub y: Vec<u16>,
     pub tipo: Vec<u8>,
     pub energia: Vec<u8>,
+    pub ligacoes: Vec<[u32; 2]>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -131,12 +151,28 @@ pub fn decodificar(b: &[u8]) -> Result<FrameDecodificado, ErroFrame> {
     let tipo = b[o..o + n].to_vec();
     o += n;
     let energia = b[o..o + n].to_vec();
+    o += n;
+    let mut ligacoes = Vec::new();
+    if cabecalho.flags & FLAG_LIGACOES != 0 {
+        if b.len() < o + 4 {
+            return Err(ErroFrame::Curto);
+        }
+        let m = u32_em(o) as usize;
+        o += 4;
+        if b.len() < o + 8 * m {
+            return Err(ErroFrame::Curto);
+        }
+        ligacoes = (0..m)
+            .map(|k| [u32_em(o + 8 * k), u32_em(o + 8 * k + 4)])
+            .collect();
+    }
     Ok(FrameDecodificado {
         cabecalho,
         x,
         y,
         tipo,
         energia,
+        ligacoes,
     })
 }
 
@@ -161,6 +197,7 @@ mod testes {
             tipo: &[0, 3, 7],
             energia: &[0.0, 0.5, 2.0],
             energia_max: 1.0,
+            ligacoes: &[],
         };
         let bytes = codificar(cab, &c);
         assert_eq!(bytes.len(), TAM_CABECALHO + 3 * BYTES_POR_PARTICULA);
@@ -170,5 +207,36 @@ mod testes {
         assert_eq!(f.y, vec![0, 32768, 65535]);
         assert_eq!(f.tipo, vec![0, 3, 7]);
         assert_eq!(f.energia, vec![0, 128, 255]);
+        assert!(f.ligacoes.is_empty());
+    }
+
+    #[test]
+    fn ligacoes_vao_depois_do_corpo() {
+        let cab = Cabecalho {
+            flags: 0,
+            seq: 1,
+            tick: 1,
+            n: 0,
+            epoca: 0,
+            largura: 10.0,
+            altura: 10.0,
+        };
+        let c = Colunas {
+            x: &[1.0, 2.0, 3.0],
+            y: &[1.0, 1.0, 1.0],
+            tipo: &[0, 0, 0],
+            energia: &[1.0, 1.0, 1.0],
+            energia_max: 1.0,
+            ligacoes: &[[0, 1], [1, 2]],
+        };
+        let bytes = codificar(cab, &c);
+        assert_eq!(
+            bytes.len(),
+            TAM_CABECALHO + 3 * BYTES_POR_PARTICULA + 4 + 16
+        );
+        let f = decodificar(&bytes).unwrap();
+        assert_eq!(f.cabecalho.flags & FLAG_LIGACOES, FLAG_LIGACOES);
+        assert_eq!(f.ligacoes, vec![[0, 1], [1, 2]]);
+        assert!(decodificar(&bytes[..bytes.len() - 4]).is_err());
     }
 }

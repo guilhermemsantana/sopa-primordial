@@ -25,6 +25,7 @@ fn bancada(agua: f32, temperatura: f32, energia: f32, inicial: &[(&str, u32)]) -
             agua,
             temperatura,
             uv: 0.0,
+            adsorcao: Default::default(),
         },
     );
     c.energia.fixa = Some(energia);

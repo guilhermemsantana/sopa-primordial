@@ -78,6 +78,47 @@ pub struct InfoQuimica {
     pub zonas: InfoZonas,
     /// Nomes das reações, na ordem das contagens em [`Metricas`].
     pub reacoes: Vec<String>,
+    /// Tipos de ligação covalente, na ordem das contagens em [`Metricas`].
+    pub ligacoes: Vec<String>,
+    /// Moléculas de várias partículas que podem ser injetadas.
+    pub compostos: Vec<InfoComposto>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct InfoComposto {
+    pub nome: String,
+    pub rotulo: String,
+    pub justificativa: String,
+}
+
+/// Cadeias de um tipo de polímero (RNA, peptídeo).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MetricaPolimero {
+    pub nome: String,
+    /// Cadeias com 2 ou mais elos.
+    pub cadeias: u32,
+    /// Monômeros presos em cadeias.
+    pub em_cadeias: u32,
+    pub maior: u32,
+    /// Cadeias longas (8+ elos) por zona.
+    pub longas_por_zona: Vec<u32>,
+    /// Quantas cadeias de cada comprimento (índice = comprimento; o último junta 32+).
+    pub histograma: Vec<u32>,
+}
+
+/// Lipídios e seus agregados (micelas, bicamadas).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MetricaLipidios {
+    pub lipidios: u32,
+    /// Agregados com 5 ou mais lipídios.
+    pub agregados: u32,
+    pub maior: u32,
+    pub fracao_agregada: f32,
+    /// > 1: cabeças por fora e caudas por dentro.
+    pub razao_cabeca_cauda: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -126,6 +167,11 @@ pub struct Metricas {
     /// Desvio da conservação de massa (Da); fica perto de zero.
     pub erro_massa: f64,
     pub energia_total: f64,
+    pub polimeros: Vec<MetricaPolimero>,
+    pub lipidios: MetricaLipidios,
+    /// Por tipo de ligação: [formadas, quebradas] desde o início.
+    #[ts(type = "Array<[number, number]>")]
+    pub ligacoes: Vec<[u64; 2]>,
 }
 
 /// Um raio que caiu (a interface mostra o clarão).

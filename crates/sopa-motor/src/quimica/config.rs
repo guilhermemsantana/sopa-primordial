@@ -8,6 +8,16 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+// Campos novos são omitidos quando vazios: assim o JSON (e o hash) de mundos
+// criados antes deles não muda.
+fn e_zero_u8(v: &u8) -> bool {
+    *v == 0
+}
+
+fn e_zero_f32(v: &f32) -> bool {
+    *v == 0.0
+}
+
 /// Arquivo completo (ex.: `config/terra-primitiva.toml`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,10 +36,19 @@ pub struct ConfigQuimica {
     pub especies: Vec<Especie>,
     #[serde(rename = "reacao")]
     pub reacoes: Vec<CfgReacao>,
+    /// Ligações covalentes entre partículas (polímeros e lipídios).
+    #[serde(default, rename = "ligacao", skip_serializing_if = "Vec::is_empty")]
+    pub ligacoes: Vec<CfgLigacao>,
+    /// Moléculas feitas de várias partículas ligadas em cadeia (ex.: ácido graxo).
+    #[serde(default, rename = "composto", skip_serializing_if = "Vec::is_empty")]
+    pub compostos: Vec<Composto>,
     #[serde(default, rename = "injecao")]
     pub injecoes: Vec<Injecao>,
     #[serde(default, rename = "escape")]
     pub escapes: Vec<Escape>,
+    /// Remoção lenta de moléculas inteiras numa zona (adsorção, sedimentação).
+    #[serde(default, rename = "sumidouro", skip_serializing_if = "Vec::is_empty")]
+    pub sumidouros: Vec<Sumidouro>,
     #[serde(default, rename = "inicial")]
     pub inicial: Vec<Inicial>,
 }
@@ -83,6 +102,11 @@ pub struct Zona {
     pub temperatura: f32,
     /// Intensidade de UV (0 a 1) no topo da zona.
     pub uv: f32,
+    /// Adsorção por grupo de espécies (0 a 0,99): fração da mobilidade que a
+    /// molécula perde presa à superfície mineral. Moléculas presas se
+    /// acumulam na zona.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub adsorcao: BTreeMap<String, f32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -192,6 +216,13 @@ pub struct Especie {
     /// Cor "#rrggbb"; sem ela, a cor vem do grupo.
     #[serde(default)]
     pub cor: Option<String>,
+    /// Máximo de ligações covalentes (0 = não se liga; 2 = elo de cadeia).
+    #[serde(default, skip_serializing_if = "e_zero_u8")]
+    pub valencia: u8,
+    /// Rigidez angular quando tem duas ligações: empurra as vizinhas para a
+    /// cadeia ficar reta (0 = flexível).
+    #[serde(default, skip_serializing_if = "e_zero_f32")]
+    pub rigidez: f32,
     pub justificativa: String,
 }
 
@@ -231,9 +262,71 @@ pub struct CfgReacao {
     pub justificativa: String,
 }
 
+/// Taxa de um processo (formação ou quebra de ligação), com as mesmas regras
+/// de uma reação: Arrhenius, zonas, UV, água, catalisadores e energia.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CfgTaxa {
+    pub probabilidade: f32,
+    pub energia_ativacao: f32,
+    #[serde(default)]
+    pub delta_energia: f32,
+    #[serde(default)]
+    pub catalisadores: BTreeMap<String, f32>,
+    #[serde(default)]
+    pub zonas: BTreeMap<String, f32>,
+    #[serde(default)]
+    pub uv: bool,
+    #[serde(default)]
+    pub expoente_agua: f32,
+    pub justificativa: String,
+}
+
+/// Tipo de ligação covalente. Qualquer par de espécies da lista pode se ligar,
+/// se as duas tiverem valência livre e não forem da mesma molécula.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CfgLigacao {
+    pub nome: String,
+    pub especies: Vec<String>,
+    /// Liberados ao formar (ex.: `{ H2O = 1 }` numa condensação) e consumidos
+    /// na quebra.
+    #[serde(default)]
+    pub subprodutos: BTreeMap<String, f32>,
+    /// Constante da mola que mantém as duas partículas encostadas.
+    pub mola: f32,
+    /// Sem `formacao`, a ligação só existe em compostos que já nascem prontos.
+    #[serde(default)]
+    pub formacao: Option<CfgTaxa>,
+    pub quebra: CfgTaxa,
+    pub justificativa: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Composto {
+    pub nome: String,
+    pub rotulo: String,
+    /// Espécies das partículas, em ordem; cada uma se liga à seguinte.
+    pub contas: Vec<String>,
+    pub justificativa: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sumidouro {
+    /// Espécie de uma das partículas; a molécula inteira sai.
+    pub especie: String,
+    pub zona: String,
+    /// Chance por tick, por partícula dessa espécie.
+    pub probabilidade: f32,
+    pub justificativa: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Injecao {
+    /// Espécie ou composto.
     pub especie: String,
     pub zona: String,
     /// Partículas esperadas por tick (pode ser < 1).
@@ -254,6 +347,7 @@ pub struct Escape {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Inicial {
+    /// Espécie ou composto.
     pub especie: String,
     pub quantidade: u32,
     /// Zona onde as moléculas começam, ou "tudo".
@@ -291,6 +385,31 @@ impl ConfigQuimica {
             .iter()
             .position(|e| e.nome == nome)
             .map(|i| i as u8)
+    }
+
+    /// Espécies de uma molécula pelo nome: uma espécie (uma partícula) ou um
+    /// composto (várias partículas ligadas em cadeia).
+    pub fn molde(&self, nome: &str) -> Option<Vec<u8>> {
+        if let Some(i) = self.indice_especie(nome) {
+            return Some(vec![i]);
+        }
+        let c = self.compostos.iter().find(|c| c.nome == nome)?;
+        c.contas.iter().map(|n| self.indice_especie(n)).collect()
+    }
+
+    /// Índice do tipo de ligação entre duas espécies, se houver.
+    pub fn ligacao_entre(&self, a: &str, b: &str) -> Option<usize> {
+        self.ligacoes
+            .iter()
+            .position(|l| l.especies.iter().any(|e| e == a) && l.especies.iter().any(|e| e == b))
+    }
+
+    /// Massa (Da) dos subprodutos de uma ligação (liberados ao formar).
+    pub fn massa_ligacao(&self, l: &CfgLigacao) -> f64 {
+        l.subprodutos
+            .iter()
+            .map(|(n, &q)| self.massa_subproduto(n).unwrap_or(0.0) as f64 * q as f64)
+            .sum()
     }
 
     pub fn massa_subproduto(&self, nome: &str) -> Option<f32> {
@@ -332,6 +451,109 @@ impl ConfigQuimica {
         Ok((entra - sai) as f32)
     }
 
+    fn molde_ou_erro(&self, nome: &str, onde: &str) -> Result<Vec<u8>, ErroConfig> {
+        self.molde(nome)
+            .ok_or_else(|| ErroConfig::Especie(nome.into(), onde.into()))
+    }
+
+    fn validar_taxa(&self, t: &CfgTaxa, onde: &str) -> Result<(), ErroConfig> {
+        let erro = |msg: &str| ErroConfig::Reacao(onde.into(), msg.into());
+        if !(0.0..=1.0).contains(&t.probabilidade) {
+            return Err(erro("probabilidade fora de 0..1"));
+        }
+        for (c, &f) in &t.catalisadores {
+            self.especie(c, onde)?;
+            if f.is_nan() || f <= 0.0 {
+                return Err(erro("fator de catalisador deve ser > 0"));
+            }
+        }
+        for (z, &f) in &t.zonas {
+            Self::zona(z, onde, false)?;
+            if f.is_nan() || f < 0.0 {
+                return Err(erro("fator de zona deve ser >= 0"));
+            }
+        }
+        Ok(())
+    }
+
+    fn validar_ligacoes(&self) -> Result<(), ErroConfig> {
+        for l in &self.ligacoes {
+            let erro = |msg: &str| ErroConfig::Reacao(l.nome.clone(), msg.into());
+            if l.especies.is_empty() {
+                return Err(erro("lista de espécies vazia"));
+            }
+            for e in &l.especies {
+                let i = self.especie(e, &l.nome)?;
+                if self.especies[i as usize].valencia == 0 {
+                    return Err(erro(&format!("{e} tem valência 0")));
+                }
+            }
+            for n in l.subprodutos.keys() {
+                if self.massa_subproduto(n).is_none() {
+                    return Err(ErroConfig::Subproduto(n.clone(), l.nome.clone()));
+                }
+            }
+            if !(l.mola.is_finite() && l.mola > 0.0 && l.mola <= 200.0) {
+                return Err(erro("mola em 0..200"));
+            }
+            if let Some(f) = &l.formacao {
+                self.validar_taxa(f, &l.nome)?;
+            }
+            self.validar_taxa(&l.quebra, &l.nome)?;
+        }
+        // Cada par de espécies tem no máximo um tipo de ligação.
+        for (k, l) in self.ligacoes.iter().enumerate() {
+            for a in &l.especies {
+                for b in &l.especies {
+                    if self.ligacao_entre(a, b) != Some(k) {
+                        return Err(ErroConfig::Reacao(
+                            l.nome.clone(),
+                            format!("o par {a}-{b} já tem outro tipo de ligação"),
+                        ));
+                    }
+                }
+            }
+        }
+        for c in &self.compostos {
+            if self.indice_especie(&c.nome).is_some()
+                || self.compostos.iter().filter(|o| o.nome == c.nome).count() > 1
+            {
+                return Err(ErroConfig::Outro(format!(
+                    "composto com nome repetido: {}",
+                    c.nome
+                )));
+            }
+            if c.contas.len() < 2 || c.contas.len() > 16 {
+                return Err(ErroConfig::Outro(format!(
+                    "composto {}: 2 a 16 contas",
+                    c.nome
+                )));
+            }
+            for (k, e) in c.contas.iter().enumerate() {
+                let i = self.especie(e, &c.nome)? as usize;
+                let precisa = if k == 0 || k + 1 == c.contas.len() {
+                    1
+                } else {
+                    2
+                };
+                if self.especies[i].valencia < precisa {
+                    return Err(ErroConfig::Outro(format!(
+                        "composto {}: {e} precisa de valência {precisa}",
+                        c.nome
+                    )));
+                }
+                if k > 0 && self.ligacao_entre(&c.contas[k - 1], e).is_none() {
+                    return Err(ErroConfig::Outro(format!(
+                        "composto {}: não há ligação entre {} e {e}",
+                        c.nome,
+                        c.contas[k - 1]
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn validar(&self) -> Result<(), ErroConfig> {
         let m = &self.mundo;
         if !(m.largura >= 50.0 && m.altura >= 50.0 && m.largura <= 1e5 && m.altura <= 1e5) {
@@ -346,6 +568,12 @@ impl ConfigQuimica {
             if self.especies[..i].iter().any(|o| o.nome == e.nome) {
                 return Err(ErroConfig::Outro(format!("espécie repetida: {}", e.nome)));
             }
+            if e.valencia > 2 || !(0.0..=50.0).contains(&e.rigidez) {
+                return Err(ErroConfig::Outro(format!(
+                    "espécie {}: valência 0..2 (só cadeias lineares) e rigidez 0..50",
+                    e.nome
+                )));
+            }
             if !(e.massa > 0.0 && e.raio > 0.0 && e.raio <= 50.0) {
                 return Err(ErroConfig::Outro(format!(
                     "espécie {}: massa e raio > 0",
@@ -359,8 +587,13 @@ impl ConfigQuimica {
                 )));
             }
         }
-        for z in self.ambiente.zonas.keys() {
+        for (z, props) in &self.ambiente.zonas {
             Self::zona(z, "ambiente.zonas", false)?;
+            if props.adsorcao.values().any(|a| !(0.0..=0.99).contains(a)) {
+                return Err(ErroConfig::Outro(format!(
+                    "ambiente.zonas.{z}.adsorcao: valores em 0..0,99"
+                )));
+            }
         }
         let exige = match self.ambiente.modo {
             ModoAmbiente::Costa => &["atmosfera", "poca", "argila", "oceano", "fonte"][..],
@@ -411,15 +644,23 @@ impl ConfigQuimica {
                 return Err(erro(&format!("massa não se conserva (sobram {d:.3} Da)")));
             }
         }
+        self.validar_ligacoes()?;
         for i in &self.injecoes {
-            self.especie(&i.especie, "injecao")?;
+            self.molde_ou_erro(&i.especie, "injecao")?;
             Self::zona(&i.zona, "injecao", false)?;
+        }
+        for s in &self.sumidouros {
+            self.especie(&s.especie, "sumidouro")?;
+            Self::zona(&s.zona, "sumidouro", false)?;
+            if !(0.0..=1.0).contains(&s.probabilidade) {
+                return Err(ErroConfig::Outro("sumidouro: probabilidade 0..1".into()));
+            }
         }
         for e in &self.escapes {
             self.especie(&e.especie, "escape")?;
         }
         for i in &self.inicial {
-            self.especie(&i.especie, "inicial")?;
+            self.molde_ou_erro(&i.especie, "inicial")?;
             Self::zona(&i.zona, "inicial", true)?;
         }
         Ok(())
