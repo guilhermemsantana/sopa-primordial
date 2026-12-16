@@ -1,0 +1,4 @@
+[package]
+name = "sopa-servidor"
+version.workspace = true
+edition.workspace = true

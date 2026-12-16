@@ -1,0 +1,278 @@
+//! Arquivo de snapshot (`.sopa.zst`), formato versão 1.
+//!
+//! ```text
+//! zstd(
+//!   cabeçalho: magia "SOPASNAP", versão do formato u16, dimensão u8, reservado u8,
+//!              versão do motor (u16 + bytes), tick u64, hash do estado [32],
+//!              número de seções u16
+//!   seções:    tipo u16, tamanho u64, bytes
+//!     1 = config do mundo (JSON)
+//!     2 = regras (JSON)
+//!     3 = contadores: próximo id u32, época do layout u32
+//!     4 = partículas: n u32, depois colunas little-endian
+//!         id u32[n], tipo u8[n], x, y, vx, vy, massa, energia f32[n], idade u32[n]
+//! )
+//! ```
+//!
+//! Seções desconhecidas são ignoradas na leitura, então versões futuras podem
+//! acrescentar seções sem quebrar leitores antigos. Migrações entre versões do
+//! formato serão funções `v1 -> v2` aplicadas na leitura.
+
+use sopa_motor::{ConfigMundo, Mundo, Particulas, Regras};
+
+use crate::{Erro, Resultado, VERSAO_FORMATO};
+
+pub const MAGIA: &[u8; 8] = b"SOPASNAP";
+const SECAO_CONFIG: u16 = 1;
+const SECAO_REGRAS: u16 = 2;
+const SECAO_CONTADORES: u16 = 3;
+const SECAO_PARTICULAS: u16 = 4;
+/// Nível de compressão zstd (rápido; snapshots acontecem com a simulação rodando).
+const NIVEL_ZSTD: i32 = 3;
+
+/// Metadados lidos do cabeçalho.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cabecalho {
+    pub versao_formato: u16,
+    pub dimensao: u8,
+    pub versao_motor: String,
+    pub tick: u64,
+    pub hash_estado: [u8; 32],
+}
+
+fn secao(out: &mut Vec<u8>, tipo: u16, dados: &[u8]) {
+    out.extend_from_slice(&tipo.to_le_bytes());
+    out.extend_from_slice(&(dados.len() as u64).to_le_bytes());
+    out.extend_from_slice(dados);
+}
+
+/// Serializa e comprime o estado completo. Devolve (bytes, hash do estado).
+pub fn codificar(m: &Mundo) -> Resultado<(Vec<u8>, [u8; 32])> {
+    let hash = m.hash();
+    let mut bruto = Vec::with_capacity(64 + m.p.len() * 37);
+    bruto.extend_from_slice(MAGIA);
+    bruto.extend_from_slice(&VERSAO_FORMATO.to_le_bytes());
+    bruto.push(sopa_motor::DIMENSAO);
+    bruto.push(0);
+    let vm = sopa_motor::VERSAO_MOTOR.as_bytes();
+    bruto.extend_from_slice(&(vm.len() as u16).to_le_bytes());
+    bruto.extend_from_slice(vm);
+    bruto.extend_from_slice(&m.tick.to_le_bytes());
+    bruto.extend_from_slice(&hash);
+    bruto.extend_from_slice(&4u16.to_le_bytes());
+
+    secao(&mut bruto, SECAO_CONFIG, &serde_json::to_vec(&m.config)?);
+    secao(&mut bruto, SECAO_REGRAS, &serde_json::to_vec(&m.regras)?);
+    let mut cont = Vec::new();
+    cont.extend_from_slice(&m.proximo_id.to_le_bytes());
+    cont.extend_from_slice(&m.epoca_layout.to_le_bytes());
+    secao(&mut bruto, SECAO_CONTADORES, &cont);
+
+    let p = &m.p;
+    let mut part = Vec::with_capacity(4 + p.len() * 37);
+    part.extend_from_slice(&(p.len() as u32).to_le_bytes());
+    p.id.iter()
+        .for_each(|v| part.extend_from_slice(&v.to_le_bytes()));
+    part.extend_from_slice(&p.tipo);
+    for col in [&p.x, &p.y, &p.vx, &p.vy, &p.massa, &p.energia] {
+        col.iter()
+            .for_each(|v| part.extend_from_slice(&v.to_le_bytes()));
+    }
+    p.idade
+        .iter()
+        .for_each(|v| part.extend_from_slice(&v.to_le_bytes()));
+    secao(&mut bruto, SECAO_PARTICULAS, &part);
+
+    let comprimido = zstd::encode_all(&bruto[..], NIVEL_ZSTD)?;
+    Ok((comprimido, hash))
+}
+
+/// Leitor simples sobre bytes, com erros descritivos.
+struct Leitor<'a> {
+    b: &'a [u8],
+    o: usize,
+}
+
+impl<'a> Leitor<'a> {
+    fn bytes(&mut self, n: usize) -> Resultado<&'a [u8]> {
+        if self.o + n > self.b.len() {
+            return Err(Erro::Snapshot("arquivo truncado".into()));
+        }
+        let s = &self.b[self.o..self.o + n];
+        self.o += n;
+        Ok(s)
+    }
+    fn u8(&mut self) -> Resultado<u8> {
+        Ok(self.bytes(1)?[0])
+    }
+    fn u16(&mut self) -> Resultado<u16> {
+        Ok(u16::from_le_bytes(self.bytes(2)?.try_into().unwrap()))
+    }
+    fn u32(&mut self) -> Resultado<u32> {
+        Ok(u32::from_le_bytes(self.bytes(4)?.try_into().unwrap()))
+    }
+    fn u64(&mut self) -> Resultado<u64> {
+        Ok(u64::from_le_bytes(self.bytes(8)?.try_into().unwrap()))
+    }
+    fn vec_u32(&mut self, n: usize) -> Resultado<Vec<u32>> {
+        Ok(self
+            .bytes(4 * n)?
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect())
+    }
+    fn vec_f32(&mut self, n: usize) -> Resultado<Vec<f32>> {
+        Ok(self
+            .bytes(4 * n)?
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect())
+    }
+}
+
+fn ler_cabecalho(l: &mut Leitor) -> Resultado<Cabecalho> {
+    if l.bytes(8)? != MAGIA {
+        return Err(Erro::Snapshot(
+            "não é um snapshot da Sopa Primordial".into(),
+        ));
+    }
+    let versao_formato = l.u16()?;
+    if versao_formato > VERSAO_FORMATO {
+        return Err(Erro::Snapshot(format!(
+            "formato {versao_formato} é mais novo que o suportado ({VERSAO_FORMATO})"
+        )));
+    }
+    let dimensao = l.u8()?;
+    let _reservado = l.u8()?;
+    let n = l.u16()? as usize;
+    let versao_motor = String::from_utf8_lossy(l.bytes(n)?).into_owned();
+    let tick = l.u64()?;
+    let hash_estado: [u8; 32] = l.bytes(32)?.try_into().unwrap();
+    Ok(Cabecalho {
+        versao_formato,
+        dimensao,
+        versao_motor,
+        tick,
+        hash_estado,
+    })
+}
+
+/// Descomprime e reconstrói o mundo. Confere o hash do estado.
+pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
+    let bruto = zstd::decode_all(comprimido)?;
+    let mut l = Leitor { b: &bruto, o: 0 };
+    let cab = ler_cabecalho(&mut l)?;
+    if cab.dimensao != sopa_motor::DIMENSAO {
+        return Err(Erro::Snapshot(format!(
+            "snapshot de dimensão {} não suportada",
+            cab.dimensao
+        )));
+    }
+    let num_secoes = l.u16()?;
+    let (mut config, mut regras, mut contadores, mut particulas) = (None, None, None, None);
+    for _ in 0..num_secoes {
+        let tipo = l.u16()?;
+        let tam = l.u64()? as usize;
+        let dados = l.bytes(tam)?;
+        match tipo {
+            SECAO_CONFIG => config = Some(serde_json::from_slice::<ConfigMundo>(dados)?),
+            SECAO_REGRAS => regras = Some(serde_json::from_slice::<Regras>(dados)?),
+            SECAO_CONTADORES => {
+                let mut s = Leitor { b: dados, o: 0 };
+                contadores = Some((s.u32()?, s.u32()?));
+            }
+            SECAO_PARTICULAS => {
+                let mut s = Leitor { b: dados, o: 0 };
+                let n = s.u32()? as usize;
+                let id = s.vec_u32(n)?;
+                let tipo = s.bytes(n)?.to_vec();
+                let x = s.vec_f32(n)?;
+                let y = s.vec_f32(n)?;
+                let vx = s.vec_f32(n)?;
+                let vy = s.vec_f32(n)?;
+                let massa = s.vec_f32(n)?;
+                let energia = s.vec_f32(n)?;
+                let idade = s.vec_u32(n)?;
+                particulas = Some(Particulas {
+                    id,
+                    tipo,
+                    x,
+                    y,
+                    vx,
+                    vy,
+                    massa,
+                    energia,
+                    idade,
+                });
+            }
+            _ => {} // seção de versão futura: ignorada
+        }
+    }
+    let falta = |s: &str| Erro::Snapshot(format!("seção ausente: {s}"));
+    let p = particulas.ok_or_else(|| falta("partículas"))?;
+    if !p.consistente() {
+        return Err(Erro::Snapshot(
+            "colunas de partículas inconsistentes".into(),
+        ));
+    }
+    let (proximo_id, epoca) = contadores.ok_or_else(|| falta("contadores"))?;
+    let m = Mundo::de_partes(
+        config.ok_or_else(|| falta("config"))?,
+        regras.ok_or_else(|| falta("regras"))?,
+        cab.tick,
+        proximo_id,
+        epoca,
+        p,
+    );
+    if m.hash() != cab.hash_estado {
+        return Err(Erro::Snapshot(
+            "hash do estado não confere (arquivo corrompido?)".into(),
+        ));
+    }
+    Ok((cab, m))
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use sopa_motor::Borda;
+
+    fn mundo() -> Mundo {
+        let config = ConfigMundo {
+            largura: 500.0,
+            altura: 400.0,
+            borda: Borda::Toroidal,
+            semente: 11,
+        };
+        let mut m = Mundo::novo(config, Regras::aleatorias(11, 4, 30.0), 1_000).unwrap();
+        for _ in 0..50 {
+            m.passo();
+        }
+        m
+    }
+
+    #[test]
+    fn salvar_restaurar_continuar_igual_a_rodar_direto() {
+        let mut direto = mundo();
+        let (bytes, hash) = codificar(&direto).unwrap();
+        let (cab, mut restaurado) = decodificar(&bytes).unwrap();
+        assert_eq!(cab.tick, 50);
+        assert_eq!(hash, restaurado.hash());
+        for _ in 0..100 {
+            direto.passo();
+            restaurado.passo();
+        }
+        assert_eq!(direto.hash(), restaurado.hash());
+    }
+
+    #[test]
+    fn corrupcao_e_detectada() {
+        let m = mundo();
+        let (bytes, _) = codificar(&m).unwrap();
+        let mut bruto = zstd::decode_all(&bytes[..]).unwrap();
+        let n = bruto.len();
+        bruto[n - 10] ^= 0x01; // muda um bit numa idade
+        let recomprimido = zstd::encode_all(&bruto[..], 3).unwrap();
+        assert!(decodificar(&recomprimido).is_err());
+    }
+}

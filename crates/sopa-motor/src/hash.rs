@@ -1,0 +1,44 @@
+//! Hash do estado: BLAKE3 sobre uma codificação canônica.
+//!
+//! O mesmo valor é usado nos checkpoints da cadeia, nos snapshots e nos testes
+//! de determinismo. Qualquer bit diferente em qualquer partícula muda o hash.
+
+use crate::mundo::Mundo;
+
+/// Prefixo de domínio, versionado: mudar a codificação exige mudar a versão.
+const DOMINIO: &[u8] = b"SOPA-ESTADO-v1";
+
+pub fn hash_estado(m: &Mundo) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    h.update(DOMINIO);
+    h.update(&[crate::DIMENSAO]);
+    let config = serde_json::to_vec(&m.config).expect("config serializável");
+    h.update(&(config.len() as u64).to_le_bytes());
+    h.update(&config);
+    let regras = serde_json::to_vec(&m.regras).expect("regras serializáveis");
+    h.update(&(regras.len() as u64).to_le_bytes());
+    h.update(&regras);
+    h.update(&m.tick.to_le_bytes());
+    h.update(&m.proximo_id.to_le_bytes());
+    h.update(&m.epoca_layout.to_le_bytes());
+    let p = &m.p;
+    h.update(&(p.len() as u64).to_le_bytes());
+    for v in &p.id {
+        h.update(&v.to_le_bytes());
+    }
+    h.update(&p.tipo);
+    for col in [&p.x, &p.y, &p.vx, &p.vy, &p.massa, &p.energia] {
+        for v in col.iter() {
+            h.update(&v.to_bits().to_le_bytes());
+        }
+    }
+    for v in &p.idade {
+        h.update(&v.to_le_bytes());
+    }
+    *h.finalize().as_bytes()
+}
+
+/// Representação hexadecimal de um hash.
+pub fn hex(hash: &[u8; 32]) -> String {
+    blake3::Hash::from_bytes(*hash).to_hex().to_string()
+}

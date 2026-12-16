@@ -1,0 +1,28 @@
+[package]
+name = "sopa-motor"
+description = "Motor de simulação determinístico da Sopa Primordial (biblioteca independente do servidor)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Gera tipos TypeScript (ts-rs) para as estruturas de regras. Usado por sopa-protocolo.
+ts = ["dep:ts-rs"]
+
+[dependencies]
+blake3.workspace = true
+libm.workspace = true
+rand_chacha.workspace = true
+rand_core.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "passo"
+harness = false

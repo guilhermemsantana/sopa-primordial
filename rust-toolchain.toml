@@ -1,0 +1,4 @@
+# Versão fixa do compilador: o determinismo bit a bit só é garantido na mesma build.
+[toolchain]
+channel = "1.97.0"
+components = ["clippy", "rustfmt"]
