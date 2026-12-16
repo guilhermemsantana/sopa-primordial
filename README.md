@@ -161,19 +161,22 @@ hidrólise.
 - Dê zoom (roda do mouse) perto das fontes: os ácidos graxos aparecem como três
   bolinhas ligadas por um traço, e as micelas como aglomerados com as cabeças
   verdes por fora. As bolinhas encolhem no zoom para as ligações aparecerem.
-- Peptídeos de 8+ elos aparecem sozinhos nas poças e na argila. O RNA cresce
-  mais devagar, porque nucleotídeos são raros (o "problema da concentração"): sem
-  ajuda, as cadeias chegam a 5–7 elos em ~150 mil ticks.
-- Para ver o RNA de 8+ na argila, injete nucleotídeos lá: escolha **CMP** em
+- Peptídeos de 8+ elos aparecem sozinhos nas poças e na argila.
+- O RNA também cresce sozinho: entre ~90 e ~150 mil ticks surgem cadeias de 8
+  a 16 elos na argila e nas poças, e quase nunca no mar aberto. Para isso o
+  tempo da rota até os nucleotídeos está comprimido (taxas marcadas com "Tempo
+  comprimido" na `justificativa` do TOML), e os nucleotídeos têm carga efetiva
+  -1, porque com -2 a repulsão elétrica impedia que se encostassem.
+- Para acelerar ainda mais, injete nucleotídeos na argila: escolha **CMP** em
   Intervenção, quantidade 300, clique em **Injetar** e depois na faixa marrom
-  sob as poças. Em ~10 mil ticks aparecem cadeias de 10 a 16 elos na argila, e
-  quase nenhuma no mar. A intervenção fica gravada na cadeia de eventos.
+  sob as poças. Em ~10 mil ticks aparecem cadeias de 10 a 16 elos. A
+  intervenção fica gravada na cadeia de eventos.
 
 ### Parâmetros para ajustar
 
 | Se... | Ajuste |
 | --- | --- |
-| o RNA não cresce | `[[ligacao]] fosfodiester` → `[ligacao.formacao] probabilidade`, ou a adsorção da argila em `[ambiente.zonas.argila] adsorcao` |
+| o RNA não cresce | a `carga` dos nucleotídeos (AMP, GMP, CMP, UMP), `[[ligacao]] fosfodiester` → `[ligacao.formacao] probabilidade`, ou a oferta de nucleotídeos (`nucleosideo_c`, `ureia`, `formacao_cianamida`) |
 | as cadeias quebram rápido demais | `[ligacao.quebra] probabilidade` de cada ligação |
 | lipídios demais (fica lento) | `[[injecao]] acido_graxo` ou os `[[sumidouro]]` |
 | as micelas não se formam | `[forcas] hidrofobica` ou a `rigidez` da espécie `cauda` |
@@ -185,9 +188,10 @@ cargo run --release -p sopa-motor --example lipidios -- 400 6000 150 3
 cargo run --release -p sopa-motor --example lipidios -- 400 6000 150 2
 ```
 
-Química com intervenção, sem interface:
+Química sem interface (a segunda linha com intervenção):
 
 ```sh
+cargo run --release -p sopa-motor --example quimica -- config/terra-primitiva.toml 150000 30000
 INJETAR=CMP,300,200,280,80,1000 cargo run --release -p sopa-motor --example quimica -- config/terra-primitiva.toml 30000 10000
 ```
 

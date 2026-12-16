@@ -619,48 +619,48 @@ nome = "AMP"
 rotulo = "AMP"
 grupo = "nucleotideo"
 massa = 347.224  # C10H14N5O7P
-carga = -2.0
+carga = -1.0
 hidrofobicidade = -0.6
 raio = 2.4
 fase = "dissolvido"
 valencia = 2
-justificativa = "Nucleotídeo de adenina (base + açúcar + fosfato)."
+justificativa = "Nucleotídeo de adenina (base + açúcar + fosfato). Carga efetiva -1 (não -2): o segundo próton do fosfato tem pKa ~6,5 e, no oceano ácido-neutro rico em Mg2+ e Na+, os contraíons blindam boa parte da carga. Com -2 a repulsão impedia dois nucleotídeos de se encostarem e o RNA não crescia."
 
 [[especie]]
 nome = "GMP"
 rotulo = "GMP"
 grupo = "nucleotideo"
 massa = 363.223  # C10H14N5O8P
-carga = -2.0
+carga = -1.0
 hidrofobicidade = -0.6
 raio = 2.4
 fase = "dissolvido"
 valencia = 2
-justificativa = "Nucleotídeo de guanina."
+justificativa = "Nucleotídeo de guanina. Carga efetiva -1 (não -2): o segundo próton do fosfato tem pKa ~6,5 e, no oceano ácido-neutro rico em Mg2+ e Na+, os contraíons blindam boa parte da carga. Com -2 a repulsão impedia dois nucleotídeos de se encostarem e o RNA não crescia."
 
 [[especie]]
 nome = "CMP"
 rotulo = "CMP"
 grupo = "nucleotideo"
 massa = 323.198  # C9H14N3O8P
-carga = -2.0
+carga = -1.0
 hidrofobicidade = -0.6
 raio = 2.3
 fase = "dissolvido"
 valencia = 2
-justificativa = "Nucleotídeo de citosina; vem sobretudo da rota de Sutherland."
+justificativa = "Nucleotídeo de citosina; vem sobretudo da rota de Sutherland. Carga efetiva -1 (não -2): o segundo próton do fosfato tem pKa ~6,5 e, no oceano ácido-neutro rico em Mg2+ e Na+, os contraíons blindam boa parte da carga. Com -2 a repulsão impedia dois nucleotídeos de se encostarem e o RNA não crescia."
 
 [[especie]]
 nome = "UMP"
 rotulo = "UMP"
 grupo = "nucleotideo"
 massa = 324.182  # C9H13N2O9P
-carga = -2.0
+carga = -1.0
 hidrofobicidade = -0.6
 raio = 2.3
 fase = "dissolvido"
 valencia = 2
-justificativa = "Nucleotídeo de uracila; UV converte parte do CMP em UMP."
+justificativa = "Nucleotídeo de uracila; UV converte parte do CMP em UMP. Carga efetiva -1 (não -2): o segundo próton do fosfato tem pKa ~6,5 e, no oceano ácido-neutro rico em Mg2+ e Na+, os contraíons blindam boa parte da carga. Com -2 a repulsão impedia dois nucleotídeos de se encostarem e o RNA não crescia."
 
 [[especie]]
 nome = "aminooxazol"
@@ -813,9 +813,9 @@ produtos = ["cianamida"]
 subprodutos = { H2 = 1 }
 energia_ativacao = 20.0
 delta_energia = 30.0
-probabilidade = 0.1
+probabilidade = 0.5
 zonas = { poca = 0.0, argila = 0.0, oceano = 0.0, fonte = 0.0, atmosfera = 1.0 }
-justificativa = "Cianamida se forma de HCN e NH3 com energia (descargas, UV)."
+justificativa = "Cianamida se forma de HCN e NH3 com energia (descargas, UV). Tempo comprimido (etapa 2): taxa 5x maior, porque ela alimenta a ureia e a citosina."
 
 [[reacao]]
 nome = "fotolise_nh3"
@@ -1083,10 +1083,10 @@ reagentes = ["gliceraldeido", "glicolaldeido"]
 produtos = ["ribose"]
 energia_ativacao = 50.0
 delta_energia = 0.0
-probabilidade = 0.03
+probabilidade = 0.1
 catalisadores = { Mg = 5.0 }
 zonas = { atmosfera = 0.0 }
-justificativa = "Aldol de C3 + C2 dá pentoses; a ribose é uma delas (aqui representa todas)."
+justificativa = "Aldol de C3 + C2 dá pentoses; a ribose é uma delas (aqui representa todas). Tempo comprimido (etapa 2): taxa 3x maior para a ribose não faltar."
 
 [[reacao]]
 nome = "decomposicao_ribose"
@@ -1094,10 +1094,10 @@ reagentes = ["ribose"]
 produtos = ["glicolaldeido", "gliceraldeido"]
 energia_ativacao = 110.0
 delta_energia = 0.0
-probabilidade = 2e-5
+probabilidade = 5e-6
 zonas = { atmosfera = 0.0 }
 expoente_agua = 1.0
-justificativa = "Ribose é instável em água quente (Larralde, Robertson e Miller, 1995): meia-vida de horas a 100 °C."
+justificativa = "Ribose é instável em água quente (Larralde, Robertson e Miller, 1995): meia-vida de horas a 100 °C. Tempo comprimido (etapa 2): 4x mais lenta, como se boratos e argilas a estabilizassem (Ricardo 2004)."
 
 [[reacao]]
 nome = "fotolise_ribose"
@@ -1105,10 +1105,10 @@ reagentes = ["ribose"]
 produtos = ["glicolaldeido", "gliceraldeido"]
 energia_ativacao = 0.0
 delta_energia = 0.0
-probabilidade = 5e-4
+probabilidade = 1.5e-4
 zonas = { atmosfera = 0.0 }
 uv = true
-justificativa = "UV quebra a ribose livre."
+justificativa = "UV quebra a ribose livre. Tempo comprimido (etapa 2): 3x mais lenta."
 
 [[reacao]]
 nome = "degradacao_gliceraldeido"
@@ -1220,10 +1220,10 @@ produtos = ["ureia"]
 subprodutos = { H2O = -1 }
 energia_ativacao = 60.0
 delta_energia = 0.0
-probabilidade = 2e-4
+probabilidade = 2e-3
 zonas = { atmosfera = 0.0 }
 expoente_agua = 1.0
-justificativa = "Cianamida hidrolisa em ureia."
+justificativa = "Cianamida hidrolisa em ureia. Tempo comprimido (etapa 2): 10x mais rápida."
 
 [[reacao]]
 nome = "citosina"
@@ -1308,11 +1308,11 @@ produtos = ["citidina"]
 subprodutos = { H2O = 1 }
 energia_ativacao = 60.0
 delta_energia = 3.0
-probabilidade = 3e-3
+probabilidade = 0.05
 catalisadores = { Mg = 5.0 }
 zonas = { poca = 3.0, argila = 2.0, atmosfera = 0.0 }
 expoente_agua = -4.0
-justificativa = "Pirimidinas praticamente não se ligam à ribose livre: o 'problema do nucleosídeo' que motivou a rota de Sutherland."
+justificativa = "Pirimidinas praticamente não se ligam à ribose livre: o 'problema do nucleosídeo' que motivou a rota de Sutherland. Tempo comprimido (etapa 2): taxa bem acima da real, representando caminhos de secagem com minerais que contornam o problema; sem isso quase não há nucleotídeos para polimerizar."
 
 [[reacao]]
 nome = "nucleosideo_u"
@@ -1321,11 +1321,11 @@ produtos = ["uridina"]
 subprodutos = { H2O = 1 }
 energia_ativacao = 60.0
 delta_energia = 3.0
-probabilidade = 3e-3
+probabilidade = 0.05
 catalisadores = { Mg = 5.0 }
 zonas = { poca = 3.0, argila = 2.0, atmosfera = 0.0 }
 expoente_agua = -4.0
-justificativa = "Como a citidina."
+justificativa = "Como a citidina (inclusive a taxa comprimida)."
 
 [[reacao]]
 nome = "fosforilacao_a"
@@ -1563,13 +1563,13 @@ mola = 30.0
 justificativa = "Liga o fosfato de um nucleotídeo à ribose do seguinte: é a espinha do RNA. Cada ligação libera uma água (condensação), então é difícil em água livre e favorecida na secagem."
 
 [ligacao.formacao]
-probabilidade = 5e-4
+probabilidade = 2e-3
 energia_ativacao = 50.0
-delta_energia = 0.5
+delta_energia = 0.1
 expoente_agua = -4.0
-zonas = { argila = 10.0, atmosfera = 0.0 }
+zonas = { argila = 40.0, atmosfera = 0.0 }
 catalisadores = { Mg = 3.0 }
-justificativa = "Na argila (montmorilonita), nucleotídeos ativados formam cadeias de 10 a 50 elos (Ferris 1996); em poças, ciclos de secagem também alongam cadeias (Deamer). Em água livre a condensação é desfavorável (a água empurra o equilíbrio para a hidrólise): o expoente -4 da água faz a taxa cair mais de 100 vezes entre a poça seca e o mar. Mg2+ ajuda a posicionar o fosfato."
+justificativa = "Na argila (montmorilonita), nucleotídeos ativados formam cadeias de 10 a 50 elos (Ferris 1996); em poças, ciclos de secagem também alongam cadeias (Deamer). Em água livre a condensação é desfavorável (a água empurra o equilíbrio para a hidrólise): o expoente -4 da água faz a taxa cair mais de 100 vezes entre a poça seca e o mar. Mg2+ ajuda a posicionar o fosfato. Tempo comprimido: taxa base 4x maior e custo de energia baixo (0,1), como se os nucleotídeos já viessem ativados (imidazolídeos, como nos experimentos de Ferris)."
 
 [ligacao.quebra]
 probabilidade = 3e-5

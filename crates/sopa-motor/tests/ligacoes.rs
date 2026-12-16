@@ -65,14 +65,15 @@ const NUCLEOTIDEOS: [(&str, u32); 2] = [("CMP", 150), ("UMP", 150)];
 
 #[test]
 fn rna_se_forma_na_secagem_e_quase_nao_em_agua_livre() {
-    // Pouco tempo: antes de a secagem esgotar as pontas livres.
-    let seco = rodar(bancada(0.3, 200.0, &NUCLEOTIDEOS), 400);
-    let molhado = rodar(bancada(1.0, 200.0, &NUCLEOTIDEOS), 400);
+    // Pouco tempo: antes de a secagem esgotar as pontas livres (lá a taxa
+    // comprimida já satura em poucas centenas de ticks).
+    let seco = rodar(bancada(0.3, 200.0, &NUCLEOTIDEOS), 100);
+    let molhado = rodar(bancada(1.0, 200.0, &NUCLEOTIDEOS), 100);
     let (s, w) = (
         contagem(&seco, "fosfodiester")[0],
         contagem(&molhado, "fosfodiester")[0],
     );
-    assert!(s > 50, "na secagem formam-se ligações: {s}");
+    assert!(s > 20, "na secagem formam-se ligações: {s}");
     assert!(s > 5 * w.max(1), "seco {s} vs água livre {w}");
 }
 
