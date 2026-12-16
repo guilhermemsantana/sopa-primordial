@@ -276,17 +276,17 @@ export class Renderizador {
     gl.uniform1f(this.uP.u_intensidadeHalo, 0.22);
     gl.uniform3fv(this.uP.u_cores, this.cores);
 
-    // No toro, desenha as cópias vizinhas que aparecem na tela.
+    // No toro, desenha todas as cópias do mundo que aparecem na tela
+    // (numa tela larga podem ser mais de 3 por eixo).
     const meiaW = tela[0] / 2 / ppu;
     const meiaH = tela[1] / 2 / ppu;
-    const faixa = toro ? [-1, 0, 1] : [0];
-    for (const ox of faixa) {
-      const x0 = ox * w;
-      if (x0 + w < cam.cx - meiaW || x0 > cam.cx + meiaW) continue;
-      for (const oy of faixa) {
-        const y0 = oy * h;
-        if (y0 + h < cam.cy - meiaH || y0 > cam.cy + meiaH) continue;
-        gl.uniform2f(this.uP.u_desloc, x0, y0);
+    const faixa = (centro: number, meia: number, tamanho: number) =>
+      toro ? [Math.floor((centro - meia) / tamanho), Math.floor((centro + meia) / tamanho)] : [0, 0];
+    const [x0, x1] = faixa(cam.cx, meiaW, w);
+    const [y0, y1] = faixa(cam.cy, meiaH, h);
+    for (let ox = x0; ox <= x1; ox++) {
+      for (let oy = y0; oy <= y1; oy++) {
+        gl.uniform2f(this.uP.u_desloc, ox * w, oy * h);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.n);
       }
     }

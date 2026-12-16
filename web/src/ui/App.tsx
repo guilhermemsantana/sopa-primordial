@@ -18,6 +18,7 @@ const VELOCIDADES: [Velocidade, string, string][] = [
 ];
 
 const numero = new Intl.NumberFormat('pt-BR');
+const abreviar = (s: string) => (s.length > 10 ? `${s.slice(0, 4)}…${s.slice(-4)}` : s);
 const decimal = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 
 export function App({ conexao, enquadrar }: Props) {
@@ -97,7 +98,19 @@ export function App({ conexao, enquadrar }: Props) {
           <dt>Quadros/s (tela)</dt>
           <dd>{fpsTela.value}</dd>
           <dt>Semente</dt>
-          <dd class="mono">{info ? String(info.config.semente) : '–'}</dd>
+          <dd>
+            {info ? (
+              <button
+                class="semente"
+                title={`${info.config.semente} (clique para copiar)`}
+                onClick={() => navigator.clipboard?.writeText(String(info.config.semente))}
+              >
+                {abreviar(String(info.config.semente))}
+              </button>
+            ) : (
+              '–'
+            )}
+          </dd>
           <dt>Bordas</dt>
           <dd>{info ? (info.config.borda === 'toroidal' ? 'toroidais' : 'paredes') : '–'}</dd>
           <dt>Último snapshot</dt>
