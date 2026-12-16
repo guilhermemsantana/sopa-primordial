@@ -19,6 +19,13 @@ pub struct PoliticaSnapshots {
     pub a_cada_segundos: u64,
     /// Quantos snapshots automáticos manter (os com rótulo nunca são apagados).
     pub manter_automaticos: usize,
+    /// A cada quantos ticks gravar um checkpoint com o hash do estado.
+    #[serde(default = "checkpoint_padrao")]
+    pub checkpoint_a_cada_ticks: u64,
+}
+
+fn checkpoint_padrao() -> u64 {
+    3_000
 }
 
 impl Default for PoliticaSnapshots {
@@ -26,6 +33,7 @@ impl Default for PoliticaSnapshots {
         Self {
             a_cada_segundos: 300,
             manter_automaticos: 10,
+            checkpoint_a_cada_ticks: checkpoint_padrao(),
         }
     }
 }
@@ -58,6 +66,12 @@ pub struct Retomada {
     /// O último encerramento foi limpo (Ctrl+C / SIGTERM)?
     pub encerramento_limpo: bool,
     pub tick: u64,
+    /// Ticks de checkpoints cujo hash não bateu no replay (vazio = tudo certo).
+    #[serde(default)]
+    pub divergencias: Vec<u64>,
+    /// Quantos checkpoints o replay conferiu.
+    #[serde(default)]
+    pub checkpoints_conferidos: usize,
 }
 
 /// Um universo aberto (com a trava de exclusividade).
@@ -177,12 +191,27 @@ impl Universo {
         };
 
         // Replay: eventos gravados depois do snapshot, cada um no seu tick.
+        // Checkpoints no caminho são conferidos: um hash diferente indica que
+        // esta build não reproduz o histórico bit a bit (ex.: outro compilador).
         let eventos = cadeia.blocos_apos(&ramo, tipo::REGRA, apos)?;
-        for b in &eventos {
-            let ev: Evento = serde_json::from_slice(&b.payload)?;
+        let mut checkpoints = cadeia.blocos_apos(&ramo, tipo::CHECKPOINT, apos)?;
+        let ultimo_evento = eventos.last().map(|b| b.tick).unwrap_or(mundo.tick);
+        checkpoints.retain(|c| c.tick <= ultimo_evento);
+        let mut fila: Vec<&Bloco> = eventos.iter().chain(checkpoints.iter()).collect();
+        fila.sort_by_key(|b| b.indice);
+        let mut divergencias = Vec::new();
+        let checkpoints_conferidos = checkpoints.len();
+        for b in fila {
             while mundo.tick < b.tick {
                 mundo.passo();
             }
+            if b.tipo == tipo::CHECKPOINT {
+                if Some(mundo.hash()) != b.hash_estado {
+                    divergencias.push(b.tick);
+                }
+                continue;
+            }
+            let ev: Evento = serde_json::from_slice(&b.payload)?;
             mundo
                 .aplicar(&ev)
                 .map_err(|e| Erro::Outro(format!("replay do bloco {}: {e}", b.indice)))?;
@@ -193,6 +222,8 @@ impl Universo {
             eventos_reaplicados: eventos.len(),
             encerramento_limpo,
             tick: mundo.tick,
+            divergencias,
+            checkpoints_conferidos,
         };
         cadeia.anexar(
             &ramo,
@@ -222,6 +253,18 @@ impl Universo {
     pub fn gravar_evento(&mut self, tick: u64, evento: &Evento) -> Resultado<Bloco> {
         let ramo = self.config.ramo_ativo.clone();
         self.cadeia.anexar(&ramo, tick, tipo::REGRA, evento, None)
+    }
+
+    /// Grava um checkpoint: o hash do estado num tick, para validar replays.
+    pub fn gravar_checkpoint(&mut self, tick: u64, hash: [u8; 32]) -> Resultado<Bloco> {
+        let ramo = self.config.ramo_ativo.clone();
+        self.cadeia.anexar(
+            &ramo,
+            tick,
+            tipo::CHECKPOINT,
+            &serde_json::json!({}),
+            Some(hash),
+        )
     }
 
     /// Salva um snapshot (arquivo atômico + bloco + índice) e aplica a retenção.
@@ -390,6 +433,28 @@ mod testes {
             m.passo();
         }
         assert_eq!(m.hash(), referencia(300));
+    }
+
+    #[test]
+    fn checkpoints_sao_conferidos_no_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let pasta = dir.path().join("teste");
+        {
+            let mut m = novo_mundo();
+            let mut u = Universo::criar(&pasta, "teste", &m).unwrap();
+            for _ in 0..40 {
+                m.passo();
+            }
+            u.gravar_checkpoint(m.tick, m.hash()).unwrap();
+            for _ in 0..10 {
+                m.passo();
+            }
+            u.gravar_checkpoint(m.tick, [9; 32]).unwrap(); // hash falso
+            u.gravar_evento(m.tick, &evento()).unwrap();
+        }
+        let (_u, m, r) = Universo::abrir(&pasta).unwrap();
+        assert_eq!(m.tick, 50);
+        assert_eq!(r.divergencias, vec![50]);
     }
 
     #[test]

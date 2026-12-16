@@ -8,8 +8,11 @@
 use crate::geometria::Espaco;
 use crate::regras::Borda;
 
-/// Grid uniforme. O tamanho da célula é pelo menos o maior raio de interação,
-/// então basta olhar a célula da partícula e as 8 vizinhas.
+/// Quantas células cabem num raio de interação (2 = célula com meio raio).
+const SUBDIVISAO: u32 = 2;
+
+/// Grid uniforme. O tamanho da célula é pelo menos `raio / SUBDIVISAO`, então
+/// basta olhar as células a até `SUBDIVISAO` de distância em cada eixo.
 #[derive(Clone, Debug, Default)]
 pub struct Grid {
     pub colunas: u32,
@@ -22,8 +25,10 @@ pub struct Grid {
     pub indices: Vec<u32>,
     /// Célula de cada partícula.
     pub celula_de: Vec<u32>,
+    /// Célula de cada posição da ordem por célula (`celula_ord[k]`).
+    pub celula_ord: Vec<u32>,
     /// Células vizinhas (incluindo a própria), sem repetição, em ordem fixa.
-    vizinhos: Vec<[u32; 9]>,
+    vizinhos: Vec<[u32; 25]>,
     num_vizinhos: Vec<u8>,
     chave: (u32, u32, Option<Borda>),
 }
@@ -31,7 +36,9 @@ pub struct Grid {
 impl Grid {
     /// Reconstrói o grid para as posições atuais.
     pub fn reconstruir(&mut self, espaco: &Espaco, raio_max: f32, xs: &[f32], ys: &[f32]) {
-        let raio = raio_max.max(1e-3);
+        // Células com metade do raio: olhamos 5x5 células (área 6,25 r²) em vez
+        // de 3x3 com células do tamanho do raio (área 9 r²): ~30% menos pares testados.
+        let raio = raio_max.max(1e-3) / SUBDIVISAO as f32;
         let colunas = ((espaco.largura / raio) as u32).max(1);
         let linhas = ((espaco.altura / raio) as u32).max(1);
         if self.chave != (colunas, linhas, Some(espaco.borda)) {
@@ -68,19 +75,23 @@ impl Grid {
             self.indices[cursor[c] as usize] = i as u32;
             cursor[c] += 1;
         }
+        self.celula_ord.clear();
+        self.celula_ord
+            .extend(self.indices.iter().map(|&i| self.celula_de[i as usize]));
     }
 
     fn calcular_vizinhos(&mut self, borda: Borda) {
         let (cols, lins) = (self.colunas as i64, self.linhas as i64);
         let total = (cols * lins) as usize;
-        self.vizinhos = vec![[0; 9]; total];
+        self.vizinhos = vec![[0; 25]; total];
         self.num_vizinhos = vec![0; total];
         for cy in 0..lins {
             for cx in 0..cols {
                 let c = (cy * cols + cx) as usize;
-                let mut lista: Vec<u32> = Vec::with_capacity(9);
-                for dy in -1..=1 {
-                    for dx in -1..=1 {
+                let mut lista: Vec<u32> = Vec::with_capacity(25);
+                let k = SUBDIVISAO as i64;
+                for dy in -k..=k {
+                    for dx in -k..=k {
                         let (mut nx, mut ny) = (cx + dx, cy + dy);
                         match borda {
                             Borda::Toroidal => {
@@ -110,6 +121,19 @@ impl Grid {
     pub fn vizinhas(&self, c: u32) -> &[u32] {
         let c = c as usize;
         &self.vizinhos[c][..self.num_vizinhos[c] as usize]
+    }
+
+    /// Posições (em `indices`, ou seja, na ordem por célula) da célula `c`.
+    #[inline(always)]
+    pub fn faixa(&self, c: u32) -> std::ops::Range<usize> {
+        let c = c as usize;
+        self.inicio[c] as usize..self.inicio[c + 1] as usize
+    }
+
+    /// Célula da partícula que está na posição `k` da ordem por célula.
+    #[inline(always)]
+    pub fn celula_ordenada(&self, k: usize) -> u32 {
+        self.celula_ord[k]
     }
 
     /// Índices das partículas na célula `c`.

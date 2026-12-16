@@ -16,10 +16,16 @@ export class Camera {
     this.mundo = { w, h, toro };
   }
 
-  /** Enquadra o mundo inteiro na tela. */
+  /**
+   * Enquadra o mundo. Com paredes, o mundo inteiro cabe na tela; no toro, o
+   * mundo preenche a tela (ele continua nas bordas, então não há "fora").
+   */
   enquadrar(larguraTela: number, alturaTela: number, imediato = false) {
-    const { w, h } = this.mundo;
-    this.alvo = { cx: w / 2, cy: h / 2, ppu: Math.min(larguraTela / w, alturaTela / h) * 0.95 };
+    const { w, h, toro } = this.mundo;
+    const ppu = toro
+      ? Math.max(larguraTela / w, alturaTela / h)
+      : Math.min(larguraTela / w, alturaTela / h) * 0.95;
+    this.alvo = { cx: w / 2, cy: h / 2, ppu };
     if (imediato) Object.assign(this, this.alvo);
   }
 
@@ -32,7 +38,7 @@ export class Camera {
   /** Zoom mantendo fixo o ponto do mundo sob o cursor. */
   zoom(fator: number, sx: number, sy: number, larguraTela: number, alturaTela: number) {
     const p = this.telaParaMundo(sx, sy, larguraTela, alturaTela);
-    const minimo = Math.min(larguraTela / this.mundo.w, alturaTela / this.mundo.h) * 0.6;
+    const minimo = Math.min(larguraTela / this.mundo.w, alturaTela / this.mundo.h) * 0.25;
     const ppu = Math.min(Math.max(this.alvo.ppu * fator, minimo), 60);
     this.alvo.ppu = ppu;
     this.alvo.cx = p.x - (sx - larguraTela / 2) / ppu;

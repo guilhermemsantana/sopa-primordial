@@ -43,6 +43,7 @@ pub async fn servir(porta: u16, nome: String, universo: Universo, mundo: Mundo) 
         ramo: universo.ramo().to_string(),
     };
     let intervalo_snapshot = Duration::from_secs(universo.config.snapshots.a_cada_segundos.max(10));
+    let checkpoint_a_cada_ticks = universo.config.snapshots.checkpoint_a_cada_ticks;
     let ultimo_snapshot = Arc::new(AtomicU64::new(u64::MAX));
     let (persistencia, h_persistencia) =
         crate::persistencia::iniciar(universo, ultimo_snapshot.clone());
@@ -59,6 +60,7 @@ pub async fn servir(porta: u16, nome: String, universo: Universo, mundo: Mundo) 
         saidas: saidas.clone(),
         ultimo_snapshot,
         intervalo_snapshot,
+        checkpoint_a_cada_ticks,
     });
 
     let (tx_encerrando, rx_encerrando) = watch::channel(false);

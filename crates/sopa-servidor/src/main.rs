@@ -141,6 +141,19 @@ fn main() -> Result<()> {
                 tracing::warn!("nenhum snapshot legível: universo recriado a partir da gênese")
             }
         }
+        if r.divergencias.is_empty() {
+            if r.checkpoints_conferidos > 0 {
+                tracing::info!(
+                    "replay conferido contra {} checkpoint(s) de hash: determinístico",
+                    r.checkpoints_conferidos
+                );
+            }
+        } else {
+            tracing::error!(
+                "DIVERGÊNCIA de determinismo no replay nos ticks {:?}: o motor mudou ou há um bug",
+                r.divergencias
+            );
+        }
         (u, m)
     } else {
         let m = mundo_inicial(&o)?;

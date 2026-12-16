@@ -67,3 +67,4 @@ button.principal { background: rgba(89, 240, 200, 0.16); border-color: rgba(89, 
 .aviso.erro { color: var(--erro); border-color: rgba(255, 107, 107, 0.4); }
 
 .dica { position: absolute; bottom: 12px; left: 12px; color: var(--fraco); font-size: 12px; pointer-events: none; text-shadow: 0 0 4px #000, 0 0 8px #000; }
+button.semente { padding: 0 6px; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 11px; }
