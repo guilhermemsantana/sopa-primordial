@@ -80,7 +80,12 @@ pub fn codificar(m: &Mundo) -> Resultado<(Vec<u8>, [u8; 32])> {
     bruto.extend_from_slice(vm);
     bruto.extend_from_slice(&m.tick.to_le_bytes());
     bruto.extend_from_slice(&hash);
-    let secoes: u16 = if m.quimica.is_some() { 7 } else { 4 } + u16::from(tres_d);
+    let tem_pares = m
+        .quimica
+        .as_ref()
+        .is_some_and(|q| q.par.iter().any(|&v| v != u32::MAX));
+    let secoes: u16 =
+        if m.quimica.is_some() { 7 } else { 4 } + u16::from(tres_d) + u16::from(tem_pares);
     bruto.extend_from_slice(&secoes.to_le_bytes());
 
     secao(&mut bruto, SECAO_CONFIG, &serde_json::to_vec(&m.config)?);
@@ -129,7 +134,7 @@ pub fn codificar(m: &Mundo) -> Resultado<(Vec<u8>, [u8; 32])> {
             l.extend_from_slice(&v[1].to_le_bytes());
         }
         secao(&mut bruto, SECAO_LIGACOES, &l);
-        if q.par.iter().any(|&v| v != u32::MAX) {
+        if tem_pares {
             let mut pr = Vec::with_capacity(4 + q.par.len() * 4);
             pr.extend_from_slice(&(q.par.len() as u32).to_le_bytes());
             q.par
@@ -403,6 +408,90 @@ mod testes {
         );
         assert_eq!(lig, &direto.quimica.as_ref().unwrap().lig);
         for _ in 0..300 {
+            direto.passo();
+            restaurado.passo();
+        }
+        assert_eq!(direto.hash(), restaurado.hash());
+    }
+
+    /// Mundo uniforme e frio com fitas de RNA e nucleotídeos: forma pares.
+    fn mundo_rna() -> Mundo {
+        use sopa_motor::quimica::config::{Composto, Inicial, ModoAmbiente, Zona};
+        let mut c = sopa_motor::ConfigQuimica::de_toml(include_str!(
+            "../../../config/terra-primitiva-2d.toml"
+        ))
+        .unwrap();
+        c.mundo.largura = 250.0;
+        c.mundo.altura = 250.0;
+        c.ambiente.modo = ModoAmbiente::Uniforme;
+        c.ambiente.zonas.insert(
+            "uniforme".into(),
+            Zona {
+                agua: 1.0,
+                temperatura: 290.0,
+                uv: 0.0,
+                adsorcao: Default::default(),
+            },
+        );
+        c.energia.fixa = Some(100.0);
+        c.injecoes.clear();
+        c.escapes.clear();
+        c.sumidouros.clear();
+        c.compostos.push(Composto {
+            nome: "fita".into(),
+            rotulo: "fita".into(),
+            contas: ["GMP", "CMP", "AMP", "UMP", "GMP", "CMP"]
+                .map(String::from)
+                .to_vec(),
+            justificativa: "teste".into(),
+        });
+        c.inicial = ["fita", "AMP", "GMP", "CMP", "UMP"]
+            .iter()
+            .map(|e| Inicial {
+                especie: (*e).into(),
+                quantidade: if *e == "fita" { 20 } else { 100 },
+                zona: "tudo".into(),
+            })
+            .collect();
+        Mundo::quimico(c).unwrap()
+    }
+
+    #[test]
+    fn pares_de_bases_salvam_e_continuam_iguais() {
+        let mut direto = mundo_rna();
+        for _ in 0..200 {
+            direto.passo();
+        }
+        let q = direto.quimica.as_ref().unwrap();
+        assert!(q.par.iter().any(|&v| v != sopa_motor::quimica::ligacoes::NENHUMA));
+        let (bytes, _) = codificar(&direto).unwrap();
+        let (_, mut restaurado) = decodificar(&bytes).unwrap();
+        assert_eq!(restaurado.quimica.as_ref().unwrap().par, q.par);
+        for _ in 0..200 {
+            direto.passo();
+            restaurado.passo();
+        }
+        assert_eq!(direto.hash(), restaurado.hash());
+    }
+
+    #[test]
+    fn snapshot_v4_abre_na_v5() {
+        // Um snapshot v4 é um v5 sem a seção de pares (mundo sem pares).
+        let cfg = sopa_motor::ConfigQuimica::de_toml(include_str!(
+            "../../../config/terra-primitiva-2d.toml"
+        ))
+        .unwrap();
+        let mut direto = Mundo::quimico(cfg).unwrap();
+        for _ in 0..50 {
+            direto.passo();
+        }
+        let (bytes, _) = codificar(&direto).unwrap();
+        let mut bruto = zstd::decode_all(&bytes[..]).unwrap();
+        bruto[8..10].copy_from_slice(&4u16.to_le_bytes());
+        let v4 = zstd::encode_all(&bruto[..], 3).unwrap();
+        let (cab, mut restaurado) = decodificar(&v4).unwrap();
+        assert_eq!(cab.versao_formato, 4);
+        for _ in 0..100 {
             direto.passo();
             restaurado.passo();
         }
