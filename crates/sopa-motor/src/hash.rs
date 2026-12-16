@@ -11,7 +11,7 @@ const DOMINIO: &[u8] = b"SOPA-ESTADO-v1";
 pub fn hash_estado(m: &Mundo) -> [u8; 32] {
     let mut h = blake3::Hasher::new();
     h.update(DOMINIO);
-    h.update(&[crate::DIMENSAO]);
+    h.update(&[2]); // dimensão gravada desde a v1; 3D é marcado abaixo
     let config = serde_json::to_vec(&m.config).expect("config serializável");
     h.update(&(config.len() as u64).to_le_bytes());
     h.update(&config);
@@ -34,6 +34,15 @@ pub fn hash_estado(m: &Mundo) -> [u8; 32] {
     }
     for v in &p.idade {
         h.update(&v.to_le_bytes());
+    }
+    // Profundidade só entra em mundos 3D, para não mudar o hash dos 2D.
+    if m.config.profundidade > 0.0 {
+        h.update(b"3D");
+        for col in [&p.z, &p.vz] {
+            for v in col.iter() {
+                h.update(&v.to_bits().to_le_bytes());
+            }
+        }
     }
     if let Some(q) = &m.quimica {
         h.update(b"QUIMICA");

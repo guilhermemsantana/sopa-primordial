@@ -3,4 +3,4 @@
 /**
  * Um raio que caiu (a interface mostra o clarão).
  */
-export type InfoRaio = { tick: number, x: number, y: number, };
+export type InfoRaio = { tick: number, x: number, y: number, z: number, };

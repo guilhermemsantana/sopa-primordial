@@ -1,0 +1,1767 @@
+# Terra primitiva em 2D: química prebiótica numa fatia vertical de costa.
+#
+# É a versão plana, de antes do 3D (config/terra-primitiva.toml). Continua
+# aqui para os testes da química e para quem quiser comparar.
+#
+# Este arquivo define tudo o que a simulação da fase 1 usa: espécies,
+# reações, ambiente, energia e composição inicial. Cada valor tem uma
+# justificativa. Ao criar um universo, o arquivo inteiro é copiado para o
+# bloco gênese: editar este arquivo depois não muda universos existentes.
+#
+# Unidades: distância em unidades do mundo; tempo em ticks (1 tick = dt
+# segundos simulados, mas as taxas são comprimidas); temperatura em kelvin;
+# energia de ativação em kJ/mol; energia livre local em unidades arbitrárias.
+
+nome = "Terra primitiva 2D"
+
+[mundo]
+largura = 1600.0
+altura = 1000.0
+# Semente de toda a aleatoriedade. A opção --semente do servidor substitui.
+semente = 1953
+# Teto de partículas: fontes e vulcões param de injetar ao atingi-lo.
+max_particulas = 40000
+
+[fisica]
+dt = 0.02
+# Meio viscoso (água): a velocidade cai pela metade em 0,04 s.
+meia_vida_atrito = 0.04
+fator_forca = 10.0
+# Ruído browniano na temperatura de referência. Alto o bastante para as
+# moléculas se encontrarem: a difusão é o que move a química.
+ruido = 100.0
+temperatura_referencia = 298.0
+# Massa com inércia 1. Inércia = sqrt(massa / referência): moléculas pesadas
+# andam mais devagar, na proporção da equipartição.
+massa_referencia = 30.0
+
+[forcas]
+# Alcance das forças: 3x a soma dos raios. O núcleo repulsivo fica na soma
+# dos raios (fração 1/3 do alcance).
+alcance = 3.0
+# Cargas opostas se atraem (ex.: Mg²⁺ e fosfato); blindagem curta da água salgada.
+eletrostatica = 0.1
+# Hidrofóbicas se atraem; hidrofóbica e polar se repelem de leve.
+hidrofobica = 0.5
+repulsao_hidrofobica_polar = 0.2
+# Contato para reagir: até 1,3x a soma dos raios.
+fator_contato = 1.3
+# Gases sobem na água (bolhas); dissolvidos caem da atmosfera (chuva).
+empuxo_gas = 5.0
+chuva = 25.0
+
+[ambiente]
+modo = "costa"
+# Células de 25 unidades para o mapa de zonas e o campo de energia.
+celula = 25.0
+# Superfície da água: acima é atmosfera.
+superficie = 150.0
+# Praia à esquerda: poças rasas e, embaixo delas, sedimento de argila.
+praia_largura = 400.0
+poca_profundidade = 75.0
+argila_espessura = 100.0
+# Duas fontes hidrotermais no fundo do oceano.
+fontes_x = [900.0, 1350.0]
+fonte_largura = 100.0
+fonte_altura = 100.0
+# Poças secam e molham num ciclo de ~1 minuto real a 1x (maré/evaporação).
+poca_periodo = 1800
+poca_agua_min = 0.15
+# O UV cai a 1/e a cada 60 unidades de água.
+uv_escala_profundidade = 60.0
+
+# Propriedades por zona: atividade da água (0 seco a 1 livre), temperatura (K)
+# e UV na superfície da zona (0 a 1). Sem camada de ozônio, o UV era intenso.
+[ambiente.zonas.atmosfera]
+agua = 0.3
+temperatura = 290.0
+uv = 1.0
+
+[ambiente.zonas.poca]
+# Poças rasas e quentes ao sol; a água varia entre poca_agua_min e este valor.
+agua = 1.0
+temperatura = 315.0
+uv = 0.8
+
+[ambiente.zonas.argila]
+# Sedimento úmido: pouca água livre, superfície mineral que adsorve e catalisa
+# (montmorilonita, Ferris).
+agua = 0.4
+temperatura = 305.0
+uv = 0.1
+# Nucleotídeos se prendem às bordas da montmorilonita por pontes de Mg2+ com
+# o fosfato (Ferris); ficam lentos ali e se acumulam no sedimento.
+adsorcao = { nucleotideo = 0.6, nucleosideo = 0.5 }
+
+[ambiente.zonas.oceano]
+# Oceano arqueano morno; perto das fontes a temperatura sobe gradualmente.
+agua = 1.0
+temperatura = 300.0
+uv = 0.6
+
+[ambiente.zonas.fonte]
+# Fontes alcalinas tipo Lost City: quentes, ricas em H2, Fe e Zn.
+agua = 1.0
+temperatura = 370.0
+uv = 0.0
+
+[energia]
+# Uma tempestade com raios a cada ~3 s reais (a 1x).
+raio_probabilidade = 0.01
+raio_energia = 20000.0
+raio_alcance = 60.0
+# O UV deixa pouca energia livre: só paga reações baratas (fosforilação).
+uv_energia = 0.05
+# Fontes: gradiente químico e térmico contínuo.
+fonte_energia = 0.5
+difusao = 0.1
+dissipacao = 0.01
+maximo = 5000.0
+
+
+# ============================================================================
+# Subprodutos: moléculas contabilizadas na massa, mas não simuladas
+# como partículas (a água é o meio; gases e resíduos saem do sistema).
+# ============================================================================
+
+[[subproduto]]
+nome = "H2O"
+massa = 18.015  # H2O
+
+[[subproduto]]
+nome = "H2"
+massa = 2.016  # H2
+
+[[subproduto]]
+nome = "N2"
+massa = 28.014  # N2
+
+[[subproduto]]
+nome = "metilamina"
+massa = 31.058  # CH5N
+
+[[subproduto]]
+nome = "etilamina"
+massa = 45.085  # C2H7N
+
+[[subproduto]]
+nome = "metilglioxal"
+massa = 72.063  # C3H4O2
+
+[[subproduto]]
+nome = "hipoxantina"
+massa = 136.114  # C5H4N4O
+
+[[subproduto]]
+nome = "xantina"
+massa = 152.113  # C5H4N4O2
+
+
+# ============================================================================
+# Espécies. massa em Da (calculada da fórmula); carga em pH neutro;
+# hidrofobicidade de -1 (polar) a 1 (apolar); raio em unidades do mundo;
+# fase: gas (sobe na água), dissolvido (cai da atmosfera com a chuva) ou ambos.
+# ============================================================================
+
+[[especie]]
+nome = "H2"
+rotulo = "H₂"
+grupo = "precursor"
+massa = 2.016  # H2
+carga = 0.0
+hidrofobicidade = 0.3
+raio = 0.8
+fase = "gas"
+justificativa = "Hidrogênio da atmosfera redutora e das fontes hidrotermais; escapa para o espaço pelo topo."
+
+[[especie]]
+nome = "CO"
+rotulo = "CO"
+grupo = "precursor"
+massa = 28.01  # CO
+carga = 0.0
+hidrofobicidade = 0.2
+raio = 0.9
+fase = "gas"
+justificativa = "Monóxido de carbono, intermediário da redução de CO2 nas fontes (química tipo Fischer–Tropsch)."
+
+[[especie]]
+nome = "CO2"
+rotulo = "CO₂"
+grupo = "precursor"
+massa = 44.009  # CO2
+carga = 0.0
+hidrofobicidade = 0.1
+raio = 1.0
+fase = "ambos"
+justificativa = "Gás carbônico de vulcões; dissolve-se no oceano."
+
+[[especie]]
+nome = "CH4"
+rotulo = "CH₄"
+grupo = "precursor"
+massa = 16.043  # CH4
+carga = 0.0
+hidrofobicidade = 0.8
+raio = 1.0
+fase = "gas"
+justificativa = "Metano da atmosfera de Miller–Urey; apolar."
+
+[[especie]]
+nome = "NH3"
+rotulo = "NH₃"
+grupo = "precursor"
+massa = 17.031  # NH3
+carga = 0.0
+hidrofobicidade = -0.5
+raio = 0.9
+fase = "ambos"
+justificativa = "Amônia: muito solúvel, mas também presente na atmosfera de Miller–Urey."
+
+[[especie]]
+nome = "HCN"
+rotulo = "HCN"
+grupo = "precursor"
+massa = 27.026  # CHN
+carga = 0.0
+hidrofobicidade = -0.2
+raio = 1.0
+fase = "ambos"
+justificativa = "Cianeto de hidrogênio, principal produto das descargas elétricas e base da química das purinas."
+
+[[especie]]
+nome = "formaldeido"
+rotulo = "formaldeído"
+grupo = "precursor"
+massa = 30.026  # CH2O
+carga = 0.0
+hidrofobicidade = -0.4
+raio = 1.0
+fase = "dissolvido"
+justificativa = "Formaldeído das descargas; alimenta Strecker e a formose."
+
+[[especie]]
+nome = "acetaldeido"
+rotulo = "acetaldeído"
+grupo = "precursor"
+massa = 44.053  # C2H4O
+carga = 0.0
+hidrofobicidade = -0.1
+raio = 1.2
+fase = "dissolvido"
+justificativa = "Aldeído de dois carbonos; pela síntese de Strecker dá alanina."
+
+[[especie]]
+nome = "acetileno"
+rotulo = "acetileno"
+grupo = "precursor"
+massa = 26.038  # C2H2
+carga = 0.0
+hidrofobicidade = 0.6
+raio = 1.1
+fase = "gas"
+justificativa = "Produto de descargas em metano; precursor do cianoacetileno."
+
+[[especie]]
+nome = "cianoacetileno"
+rotulo = "cianoacetileno"
+grupo = "precursor"
+massa = 51.048  # C3HN
+carga = 0.0
+hidrofobicidade = 0.3
+raio = 1.2
+fase = "dissolvido"
+justificativa = "Produto de descarga elétrica (Sanchez, Ferris e Orgel, 1966); com ureia dá citosina, e é a peça da rota de Sutherland."
+
+[[especie]]
+nome = "cianamida"
+rotulo = "cianamida"
+grupo = "precursor"
+massa = 42.041  # CH2N2
+carga = 0.0
+hidrofobicidade = -0.5
+raio = 1.1
+fase = "dissolvido"
+justificativa = "Formada de HCN e NH3 com energia; agente de condensação e peça da rota de Sutherland."
+
+[[especie]]
+nome = "ureia"
+rotulo = "ureia"
+grupo = "precursor"
+massa = 60.056  # CH4N2O
+carga = 0.0
+hidrofobicidade = -0.7
+raio = 1.2
+fase = "dissolvido"
+justificativa = "Hidrólise da cianamida; concentrada em lagoas que secam, condensa com cianoacetileno em citosina."
+
+[[especie]]
+nome = "fosfato"
+rotulo = "fosfato"
+grupo = "precursor"
+massa = 97.994  # H3PO4
+carga = -2.0
+hidrofobicidade = -1.0
+raio = 1.3
+fase = "dissolvido"
+justificativa = "Fosfato inorgânico (HPO4²⁻ em pH neutro); escasso, vem de minerais e meteoritos (schreibersita)."
+
+[[especie]]
+nome = "Mg"
+rotulo = "Mg²⁺"
+grupo = "ion"
+massa = 24.305  # Mg
+carga = 2.0
+hidrofobicidade = -1.0
+raio = 0.8
+fase = "dissolvido"
+justificativa = "Magnésio: estabiliza fosfatos e catalisa fosforilação e formose."
+
+[[especie]]
+nome = "Fe"
+rotulo = "Fe²⁺"
+grupo = "ion"
+massa = 55.845  # Fe
+carga = 2.0
+hidrofobicidade = -1.0
+raio = 0.8
+fase = "dissolvido"
+justificativa = "Ferro ferroso, abundante no oceano anóxico e nas fontes; catalisa a redução de CO2 (minerais de FeS)."
+
+[[especie]]
+nome = "Zn"
+rotulo = "Zn²⁺"
+grupo = "ion"
+massa = 65.38  # Zn
+carga = 2.0
+hidrofobicidade = -1.0
+raio = 0.8
+fase = "dissolvido"
+justificativa = "Zinco das fontes hidrotermais (ZnS); fotocatalisador mineral."
+
+[[especie]]
+nome = "metanimina"
+rotulo = "metanimina"
+grupo = "intermediario"
+massa = 29.042  # CH3N
+carga = 0.0
+hidrofobicidade = -0.3
+raio = 1.0
+fase = "dissolvido"
+justificativa = "Imina de formaldeído + NH3, primeiro passo de Strecker; instável em água."
+
+[[especie]]
+nome = "etanimina"
+rotulo = "etanimina"
+grupo = "intermediario"
+massa = 43.069  # C2H5N
+carga = 0.0
+hidrofobicidade = -0.1
+raio = 1.2
+fase = "dissolvido"
+justificativa = "Imina do acetaldeído (Strecker da alanina)."
+
+[[especie]]
+nome = "iminoetanol"
+rotulo = "iminoetanol"
+grupo = "intermediario"
+massa = 59.068  # C2H5NO
+carga = 0.0
+hidrofobicidade = -0.5
+raio = 1.2
+fase = "dissolvido"
+justificativa = "Imina do glicolaldeído (Strecker da serina)."
+
+[[especie]]
+nome = "aminoacetonitrila"
+rotulo = "aminoacetonitrila"
+grupo = "intermediario"
+massa = 56.068  # C2H4N2
+carga = 0.0
+hidrofobicidade = -0.3
+raio = 1.2
+fase = "dissolvido"
+justificativa = "Aminonitrila de Strecker; sua hidrólise dá glicina."
+
+[[especie]]
+nome = "aminopropionitrila"
+rotulo = "aminopropionitrila"
+grupo = "intermediario"
+massa = 70.095  # C3H6N2
+carga = 0.0
+hidrofobicidade = -0.1
+raio = 1.3
+fase = "dissolvido"
+justificativa = "Aminonitrila que hidrolisa em alanina."
+
+[[especie]]
+nome = "serinonitrila"
+rotulo = "serinonitrila"
+grupo = "intermediario"
+massa = 86.094  # C3H6N2O
+carga = 0.0
+hidrofobicidade = -0.4
+raio = 1.3
+fase = "dissolvido"
+justificativa = "Aminonitrila que hidrolisa em serina."
+
+[[especie]]
+nome = "glicina"
+rotulo = "glicina"
+grupo = "aminoacido"
+massa = 75.067  # C2H5NO2
+carga = 0.0
+hidrofobicidade = -0.4
+raio = 1.3
+fase = "dissolvido"
+valencia = 2
+justificativa = "Aminoácido mais abundante nos experimentos de Miller–Urey; zwitterion de carga líquida zero."
+
+[[especie]]
+nome = "alanina"
+rotulo = "alanina"
+grupo = "aminoacido"
+massa = 89.094  # C3H7NO2
+carga = 0.0
+hidrofobicidade = 0.2
+raio = 1.4
+fase = "dissolvido"
+valencia = 2
+justificativa = "Segundo mais abundante em Miller–Urey; cadeia lateral metila, levemente hidrofóbica."
+
+[[especie]]
+nome = "serina"
+rotulo = "serina"
+grupo = "aminoacido"
+massa = 105.093  # C3H7NO3
+carga = 0.0
+hidrofobicidade = -0.6
+raio = 1.5
+fase = "dissolvido"
+valencia = 2
+justificativa = "Aminoácido polar (hidroxila); vem do glicolaldeído por Strecker."
+
+[[especie]]
+nome = "glicolaldeido"
+rotulo = "glicolaldeído"
+grupo = "acucar"
+massa = 60.052  # C2H4O2
+carga = 0.0
+hidrofobicidade = -0.6
+raio = 1.2
+fase = "dissolvido"
+justificativa = "Primeiro açúcar da formose; também catalisa a própria formação (autocatálise)."
+
+[[especie]]
+nome = "gliceraldeido"
+rotulo = "gliceraldeído"
+grupo = "acucar"
+massa = 90.078  # C3H6O3
+carga = 0.0
+hidrofobicidade = -0.7
+raio = 1.4
+fase = "dissolvido"
+justificativa = "Triose da formose; peça da rota de Sutherland."
+
+[[especie]]
+nome = "ribose"
+rotulo = "ribose"
+grupo = "acucar"
+massa = 150.13  # C5H10O5
+carga = 0.0
+hidrofobicidade = -0.8
+raio = 1.7
+fase = "dissolvido"
+justificativa = "Pentose do RNA; instável em calor (meia-vida curta a 100 °C)."
+
+[[especie]]
+nome = "iminoacetonitrila"
+rotulo = "dímero de HCN"
+grupo = "intermediario"
+massa = 54.052  # C2H2N2
+carga = 0.0
+hidrofobicidade = -0.2
+raio = 1.2
+fase = "dissolvido"
+justificativa = "Dímero de HCN, primeiro passo da oligomerização."
+
+[[especie]]
+nome = "aminomalononitrila"
+rotulo = "trímero de HCN"
+grupo = "intermediario"
+massa = 81.078  # C3H3N3
+carga = 0.0
+hidrofobicidade = -0.3
+raio = 1.4
+fase = "dissolvido"
+justificativa = "Trímero de HCN (aminomalononitrila)."
+
+[[especie]]
+nome = "DAMN"
+rotulo = "DAMN"
+grupo = "intermediario"
+massa = 108.104  # C4H4N4
+carga = 0.0
+hidrofobicidade = -0.2
+raio = 1.5
+fase = "dissolvido"
+justificativa = "Diaminomaleonitrila, tetrâmero de HCN; com UV vira AICN (Ferris e Orgel)."
+
+[[especie]]
+nome = "AICN"
+rotulo = "AICN"
+grupo = "intermediario"
+massa = 108.104  # C4H4N4
+carga = 0.0
+hidrofobicidade = -0.2
+raio = 1.5
+fase = "dissolvido"
+justificativa = "Aminoimidazol-carbonitrila, isômero fotoquímico do DAMN; com mais um HCN dá adenina."
+
+[[especie]]
+nome = "AICA"
+rotulo = "AICA"
+grupo = "intermediario"
+massa = 126.119  # C4H6N4O
+carga = 0.0
+hidrofobicidade = -0.4
+raio = 1.5
+fase = "dissolvido"
+justificativa = "Aminoimidazol-carboxamida, hidrólise do AICN; com ureia dá guanina."
+
+[[especie]]
+nome = "adenina"
+rotulo = "adenina"
+grupo = "base"
+massa = 135.13  # C5H5N5
+carga = 0.0
+hidrofobicidade = 0.1
+raio = 1.7
+fase = "dissolvido"
+justificativa = "Purina formada por 5 HCN (Oró, 1960)."
+
+[[especie]]
+nome = "guanina"
+rotulo = "guanina"
+grupo = "base"
+massa = 151.129  # C5H5N5O
+carga = 0.0
+hidrofobicidade = -0.1
+raio = 1.7
+fase = "dissolvido"
+justificativa = "Purina formada de AICA + ureia."
+
+[[especie]]
+nome = "citosina"
+rotulo = "citosina"
+grupo = "base"
+massa = 111.104  # C4H5N3O
+carga = 0.0
+hidrofobicidade = -0.1
+raio = 1.6
+fase = "dissolvido"
+justificativa = "Pirimidina de cianoacetileno + ureia; desamina em uracila."
+
+[[especie]]
+nome = "uracila"
+rotulo = "uracila"
+grupo = "base"
+massa = 112.088  # C4H4N2O2
+carga = 0.0
+hidrofobicidade = -0.1
+raio = 1.6
+fase = "dissolvido"
+justificativa = "Pirimidina do RNA; produto da desaminação da citosina."
+
+[[especie]]
+nome = "adenosina"
+rotulo = "adenosina"
+grupo = "nucleosideo"
+massa = 267.245  # C10H13N5O4
+carga = 0.0
+hidrofobicidade = -0.3
+raio = 2.1
+fase = "dissolvido"
+justificativa = "Nucleosídeo de adenina + ribose."
+
+[[especie]]
+nome = "guanosina"
+rotulo = "guanosina"
+grupo = "nucleosideo"
+massa = 283.244  # C10H13N5O5
+carga = 0.0
+hidrofobicidade = -0.4
+raio = 2.1
+fase = "dissolvido"
+justificativa = "Nucleosídeo de guanina + ribose."
+
+[[especie]]
+nome = "citidina"
+rotulo = "citidina"
+grupo = "nucleosideo"
+massa = 243.219  # C9H13N3O5
+carga = 0.0
+hidrofobicidade = -0.4
+raio = 2.0
+fase = "dissolvido"
+justificativa = "Nucleosídeo de citosina + ribose (quase não se forma pelo caminho clássico)."
+
+[[especie]]
+nome = "uridina"
+rotulo = "uridina"
+grupo = "nucleosideo"
+massa = 244.203  # C9H12N2O6
+carga = 0.0
+hidrofobicidade = -0.4
+raio = 2.0
+fase = "dissolvido"
+justificativa = "Nucleosídeo de uracila + ribose (quase não se forma pelo caminho clássico)."
+
+[[especie]]
+nome = "AMP"
+rotulo = "AMP"
+grupo = "nucleotideo"
+massa = 347.224  # C10H14N5O7P
+carga = -1.0
+hidrofobicidade = -0.6
+raio = 2.4
+fase = "dissolvido"
+valencia = 2
+justificativa = "Nucleotídeo de adenina (base + açúcar + fosfato). Carga efetiva -1 (não -2): o segundo próton do fosfato tem pKa ~6,5 e, no oceano ácido-neutro rico em Mg2+ e Na+, os contraíons blindam boa parte da carga. Com -2 a repulsão impedia dois nucleotídeos de se encostarem e o RNA não crescia."
+
+[[especie]]
+nome = "GMP"
+rotulo = "GMP"
+grupo = "nucleotideo"
+massa = 363.223  # C10H14N5O8P
+carga = -1.0
+hidrofobicidade = -0.6
+raio = 2.4
+fase = "dissolvido"
+valencia = 2
+justificativa = "Nucleotídeo de guanina. Carga efetiva -1 (não -2): o segundo próton do fosfato tem pKa ~6,5 e, no oceano ácido-neutro rico em Mg2+ e Na+, os contraíons blindam boa parte da carga. Com -2 a repulsão impedia dois nucleotídeos de se encostarem e o RNA não crescia."
+
+[[especie]]
+nome = "CMP"
+rotulo = "CMP"
+grupo = "nucleotideo"
+massa = 323.198  # C9H14N3O8P
+carga = -1.0
+hidrofobicidade = -0.6
+raio = 2.3
+fase = "dissolvido"
+valencia = 2
+justificativa = "Nucleotídeo de citosina; vem sobretudo da rota de Sutherland. Carga efetiva -1 (não -2): o segundo próton do fosfato tem pKa ~6,5 e, no oceano ácido-neutro rico em Mg2+ e Na+, os contraíons blindam boa parte da carga. Com -2 a repulsão impedia dois nucleotídeos de se encostarem e o RNA não crescia."
+
+[[especie]]
+nome = "UMP"
+rotulo = "UMP"
+grupo = "nucleotideo"
+massa = 324.182  # C9H13N2O9P
+carga = -1.0
+hidrofobicidade = -0.6
+raio = 2.3
+fase = "dissolvido"
+valencia = 2
+justificativa = "Nucleotídeo de uracila; UV converte parte do CMP em UMP. Carga efetiva -1 (não -2): o segundo próton do fosfato tem pKa ~6,5 e, no oceano ácido-neutro rico em Mg2+ e Na+, os contraíons blindam boa parte da carga. Com -2 a repulsão impedia dois nucleotídeos de se encostarem e o RNA não crescia."
+
+[[especie]]
+nome = "aminooxazol"
+rotulo = "2-aminooxazol"
+grupo = "intermediario"
+massa = 84.078  # C3H4N2O
+carga = 0.0
+hidrofobicidade = -0.3
+raio = 1.3
+fase = "dissolvido"
+justificativa = "Cianamida + glicolaldeído, catalisado por fosfato (Powner, Gerland e Sutherland, 2009)."
+
+[[especie]]
+nome = "aminooxazolina"
+rotulo = "aminooxazolina"
+grupo = "intermediario"
+massa = 174.156  # C6H10N2O4
+carga = 0.0
+hidrofobicidade = -0.6
+raio = 1.8
+fase = "dissolvido"
+justificativa = "Pentose-aminooxazolina: 2-aminooxazol + gliceraldeído."
+
+[[especie]]
+nome = "anidronucleosideo"
+rotulo = "anidrocitidina"
+grupo = "intermediario"
+massa = 225.204  # C9H11N3O4
+carga = 0.0
+hidrofobicidade = -0.4
+raio = 2.0
+fase = "dissolvido"
+justificativa = "Anidronucleosídeo: aminooxazolina + cianoacetileno; fosforilado vira CMP."
+
+
+# Lipídios: ácido decanoico (C10) como 3 partículas ligadas em linha, o
+# modelo grosseiro de Cooke–Deserno. Uma cabeça polar e duas contas de
+# cauda hidrofóbica; a forma (cabeça grande, cauda reta) é o que faz as
+# caudas se esconderem da água e se juntarem em micelas e bicamadas.
+[[especie]]
+nome = "carboxila"
+rotulo = "cabeça de ácido graxo"
+grupo = "lipidio"
+massa = 59.044  # C2H3O2
+carga = -0.5
+hidrofobicidade = -1.0
+raio = 1.4
+fase = "dissolvido"
+valencia = 1
+cor = "#6fd3c4"
+justificativa = "Cabeça –CH2–COOH do ácido decanoico. Perto do pKa aparente na membrana (~7), metade está ionizada (carga média -0,5): a mistura ácido/sabão é o que estabiliza vesículas de ácido graxo (Hargreaves e Deamer 1978)."
+
+[[especie]]
+nome = "cauda"
+rotulo = "cauda de ácido graxo"
+grupo = "lipidio"
+massa = 56.107  # C4H8
+carga = 0.0
+hidrofobicidade = 1.0
+raio = 1.3
+fase = "dissolvido"
+valencia = 2
+rigidez = 4.0
+cor = "#efe2b0"
+justificativa = "Quatro carbonos de cadeia (–CH2–)4, apolar. A rigidez imita a cadeia estendida: sem ela a molécula dobra e não forma bicamada (Cooke, Kremer e Deserno 2005)."
+
+[[especie]]
+nome = "cauda_ponta"
+rotulo = "ponta da cauda"
+grupo = "lipidio"
+massa = 57.115  # C4H9
+carga = 0.0
+hidrofobicidade = 1.0
+raio = 1.3
+fase = "dissolvido"
+valencia = 1
+cor = "#d9c88a"
+justificativa = "Últimos quatro carbonos, terminando em –CH3. Cabeça + cauda + ponta = C10H20O2 (172,27 Da), o ácido decanoico."
+
+# ============================================================================
+# Reações. Probabilidade por tick a 25 °C (por par em contato, ou por
+# molécula se houver um reagente só), comprimida: a ordem relativa das taxas
+# é preservada, o valor absoluto não (ver README).
+# Taxa = probabilidade × Arrhenius(energia_ativacao, T) × zonas × UV ×
+#        água^expoente_agua × catalisadores; endérgicas (delta_energia > 0)
+#        só onde há essa energia livre na célula, e a consomem.
+# ============================================================================
+
+
+# Miller–Urey: descargas elétricas na atmosfera redutora
+
+[[reacao]]
+nome = "descarga_hcn"
+reagentes = ["CH4", "NH3"]
+produtos = ["HCN"]
+subprodutos = { H2 = 3 }
+energia_ativacao = 20.0
+delta_energia = 40.0
+probabilidade = 0.1
+zonas = { poca = 0.0, argila = 0.0, oceano = 0.0, fonte = 0.0, atmosfera = 1.0 }
+justificativa = "Descarga elétrica na atmosfera redutora (Miller, 1953): só acontece onde um raio deixou energia. CH4 + NH3 → HCN + 3 H2."
+
+[[reacao]]
+nome = "descarga_formaldeido"
+reagentes = ["CH4", "CO2"]
+produtos = ["formaldeido", "formaldeido"]
+energia_ativacao = 20.0
+delta_energia = 30.0
+probabilidade = 0.1
+zonas = { poca = 0.0, argila = 0.0, oceano = 0.0, fonte = 0.0, atmosfera = 1.0 }
+justificativa = "Descarga elétrica na atmosfera redutora (Miller, 1953): só acontece onde um raio deixou energia. Formaldeído é um dos primeiros produtos."
+
+[[reacao]]
+nome = "descarga_acetaldeido"
+reagentes = ["CH4", "formaldeido"]
+produtos = ["acetaldeido"]
+subprodutos = { H2 = 1 }
+energia_ativacao = 20.0
+delta_energia = 30.0
+probabilidade = 0.1
+zonas = { poca = 0.0, argila = 0.0, oceano = 0.0, fonte = 0.0, atmosfera = 1.0 }
+justificativa = "Descarga elétrica na atmosfera redutora (Miller, 1953): só acontece onde um raio deixou energia. Radicais metila + formila dão acetaldeído."
+
+[[reacao]]
+nome = "descarga_acetileno"
+reagentes = ["CH4", "CH4"]
+produtos = ["acetileno"]
+subprodutos = { H2 = 3 }
+energia_ativacao = 20.0
+delta_energia = 40.0
+probabilidade = 0.05
+zonas = { poca = 0.0, argila = 0.0, oceano = 0.0, fonte = 0.0, atmosfera = 1.0 }
+justificativa = "Descarga elétrica na atmosfera redutora (Miller, 1953): só acontece onde um raio deixou energia. Acetileno é produto típico de descargas em metano."
+
+[[reacao]]
+nome = "descarga_cianoacetileno"
+reagentes = ["acetileno", "HCN"]
+produtos = ["cianoacetileno"]
+subprodutos = { H2 = 1 }
+energia_ativacao = 20.0
+delta_energia = 20.0
+probabilidade = 0.1
+zonas = { poca = 0.0, argila = 0.0, oceano = 0.0, fonte = 0.0, atmosfera = 1.0 }
+justificativa = "Cianoacetileno aparece em descargas em CH4/N2 (Sanchez, Ferris e Orgel, 1966)."
+
+[[reacao]]
+nome = "formacao_cianamida"
+reagentes = ["HCN", "NH3"]
+produtos = ["cianamida"]
+subprodutos = { H2 = 1 }
+energia_ativacao = 20.0
+delta_energia = 30.0
+probabilidade = 0.5
+zonas = { poca = 0.0, argila = 0.0, oceano = 0.0, fonte = 0.0, atmosfera = 1.0 }
+justificativa = "Cianamida se forma de HCN e NH3 com energia (descargas, UV). Tempo comprimido (etapa 2): taxa 5x maior, porque ela alimenta a ureia e a citosina."
+
+[[reacao]]
+nome = "fotolise_nh3"
+reagentes = ["NH3"]
+produtos = []
+subprodutos = { N2 = 0.5, H2 = 1.5 }
+energia_ativacao = 0.0
+delta_energia = 0.0
+probabilidade = 2e-4
+zonas = { poca = 0.0, argila = 0.0, oceano = 0.0, fonte = 0.0, atmosfera = 1.0 }
+uv = true
+justificativa = "O UV quebra a amônia atmosférica em N2 e H2 (problema de Sagan e Chyba): por isso o vulcanismo precisa repor NH3."
+
+
+# Fontes hidrotermais: redução de CO2 por H2 em minerais de ferro
+
+[[reacao]]
+nome = "reducao_co2"
+reagentes = ["CO2", "H2"]
+produtos = ["CO"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 40.0
+delta_energia = 5.0
+probabilidade = 0.05
+catalisadores = { Fe = 10.0 }
+zonas = { fonte = 5.0, atmosfera = 0.0 }
+justificativa = "H2 reduz CO2 em superfícies de FeS/greigita nas fontes alcalinas (Russell e Martin); a energia vem do gradiente da fonte."
+
+[[reacao]]
+nome = "reducao_co"
+reagentes = ["CO", "H2"]
+produtos = ["formaldeido"]
+energia_ativacao = 40.0
+delta_energia = 5.0
+probabilidade = 0.05
+catalisadores = { Fe = 10.0 }
+zonas = { fonte = 5.0, atmosfera = 0.0 }
+justificativa = "Segundo passo da redução: CO + H2 → formaldeído, catalisado por ferro."
+
+
+# Síntese de Strecker: aldeído + NH3 + HCN → aminonitrila → aminoácido
+
+[[reacao]]
+nome = "imina_formaldeido"
+reagentes = ["formaldeido", "NH3"]
+produtos = ["metanimina"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 30.0
+delta_energia = 0.0
+probabilidade = 0.3
+zonas = { atmosfera = 0.0 }
+justificativa = "Aldeído + amônia formam imina liberando água; rápido e reversível em solução."
+
+[[reacao]]
+nome = "imina_acetaldeido"
+reagentes = ["acetaldeido", "NH3"]
+produtos = ["etanimina"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 30.0
+delta_energia = 0.0
+probabilidade = 0.3
+zonas = { atmosfera = 0.0 }
+justificativa = "Imina do acetaldeído."
+
+[[reacao]]
+nome = "imina_glicolaldeido"
+reagentes = ["glicolaldeido", "NH3"]
+produtos = ["iminoetanol"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 30.0
+delta_energia = 0.0
+probabilidade = 0.3
+zonas = { atmosfera = 0.0 }
+justificativa = "Imina do glicolaldeído."
+
+[[reacao]]
+nome = "aminonitrila_glicina"
+reagentes = ["metanimina", "HCN"]
+produtos = ["aminoacetonitrila"]
+energia_ativacao = 30.0
+delta_energia = 0.0
+probabilidade = 0.5
+zonas = { atmosfera = 0.0 }
+justificativa = "HCN se adiciona à imina: aminonitrila de Strecker."
+
+[[reacao]]
+nome = "aminonitrila_alanina"
+reagentes = ["etanimina", "HCN"]
+produtos = ["aminopropionitrila"]
+energia_ativacao = 30.0
+delta_energia = 0.0
+probabilidade = 0.5
+zonas = { atmosfera = 0.0 }
+justificativa = "Aminonitrila da alanina."
+
+[[reacao]]
+nome = "aminonitrila_serina"
+reagentes = ["iminoetanol", "HCN"]
+produtos = ["serinonitrila"]
+energia_ativacao = 30.0
+delta_energia = 0.0
+probabilidade = 0.5
+zonas = { atmosfera = 0.0 }
+justificativa = "Aminonitrila da serina."
+
+[[reacao]]
+nome = "hidrolise_imina_formaldeido"
+reagentes = ["metanimina"]
+produtos = ["formaldeido", "NH3"]
+subprodutos = { H2O = -1 }
+energia_ativacao = 40.0
+delta_energia = 0.0
+probabilidade = 0.002
+zonas = { atmosfera = 0.0 }
+expoente_agua = 1.0
+justificativa = "Iminas hidrolisam de volta em água: a imina precisa encontrar HCN logo."
+
+[[reacao]]
+nome = "hidrolise_imina_acetaldeido"
+reagentes = ["etanimina"]
+produtos = ["acetaldeido", "NH3"]
+subprodutos = { H2O = -1 }
+energia_ativacao = 40.0
+delta_energia = 0.0
+probabilidade = 0.002
+zonas = { atmosfera = 0.0 }
+expoente_agua = 1.0
+justificativa = "Hidrólise da imina do acetaldeído."
+
+[[reacao]]
+nome = "hidrolise_imina_glicolaldeido"
+reagentes = ["iminoetanol"]
+produtos = ["glicolaldeido", "NH3"]
+subprodutos = { H2O = -1 }
+energia_ativacao = 40.0
+delta_energia = 0.0
+probabilidade = 0.002
+zonas = { atmosfera = 0.0 }
+expoente_agua = 1.0
+justificativa = "Hidrólise da imina do glicolaldeído."
+
+[[reacao]]
+nome = "glicina_de_nitrila"
+reagentes = ["aminoacetonitrila"]
+produtos = ["glicina", "NH3"]
+subprodutos = { H2O = -2 }
+energia_ativacao = 60.0
+delta_energia = 0.0
+probabilidade = 0.002
+zonas = { atmosfera = 0.0 }
+expoente_agua = 1.0
+justificativa = "Hidrólise da aminonitrila (consome 2 H2O) dá o aminoácido; precisa de água livre."
+
+[[reacao]]
+nome = "alanina_de_nitrila"
+reagentes = ["aminopropionitrila"]
+produtos = ["alanina", "NH3"]
+subprodutos = { H2O = -2 }
+energia_ativacao = 60.0
+delta_energia = 0.0
+probabilidade = 0.002
+zonas = { atmosfera = 0.0 }
+expoente_agua = 1.0
+justificativa = "Hidrólise da aminonitrila da alanina."
+
+[[reacao]]
+nome = "serina_de_nitrila"
+reagentes = ["serinonitrila"]
+produtos = ["serina", "NH3"]
+subprodutos = { H2O = -2 }
+energia_ativacao = 60.0
+delta_energia = 0.0
+probabilidade = 0.002
+zonas = { atmosfera = 0.0 }
+expoente_agua = 1.0
+justificativa = "Hidrólise da aminonitrila da serina."
+
+
+# Degradação de aminoácidos: calor das fontes e UV na superfície
+
+[[reacao]]
+nome = "descarboxilacao_glicina"
+reagentes = ["glicina"]
+produtos = ["CO2"]
+subprodutos = { metilamina = 1 }
+energia_ativacao = 120.0
+delta_energia = 0.0
+probabilidade = 1e-6
+zonas = { atmosfera = 0.0 }
+justificativa = "Descarboxilação térmica: lenta a 25 °C, rápida acima de 100 °C (aminoácidos não sobrevivem muito tempo em fontes quentes)."
+
+[[reacao]]
+nome = "descarboxilacao_alanina"
+reagentes = ["alanina"]
+produtos = ["CO2"]
+subprodutos = { etilamina = 1 }
+energia_ativacao = 120.0
+delta_energia = 0.0
+probabilidade = 1e-6
+zonas = { atmosfera = 0.0 }
+justificativa = "Descarboxilação térmica da alanina."
+
+[[reacao]]
+nome = "retroaldol_serina"
+reagentes = ["serina"]
+produtos = ["glicina", "formaldeido"]
+energia_ativacao = 110.0
+delta_energia = 0.0
+probabilidade = 2e-6
+zonas = { atmosfera = 0.0 }
+justificativa = "A serina perde formaldeído (retro-aldol) e vira glicina; mais rápido no calor."
+
+[[reacao]]
+nome = "fotolise_glicina"
+reagentes = ["glicina"]
+produtos = ["CO2"]
+subprodutos = { metilamina = 1 }
+energia_ativacao = 0.0
+delta_energia = 0.0
+probabilidade = 1e-4
+zonas = { atmosfera = 0.0 }
+uv = true
+justificativa = "UV na superfície destrói aminoácidos dissolvidos."
+
+[[reacao]]
+nome = "fotolise_alanina"
+reagentes = ["alanina"]
+produtos = ["CO2"]
+subprodutos = { etilamina = 1 }
+energia_ativacao = 0.0
+delta_energia = 0.0
+probabilidade = 1e-4
+zonas = { atmosfera = 0.0 }
+uv = true
+justificativa = "UV destrói alanina."
+
+
+# Formose (Butlerov): formaldeído → açúcares, autocatalítica, com Mg²⁺ como base
+
+[[reacao]]
+nome = "formose_inicio"
+reagentes = ["formaldeido", "formaldeido"]
+produtos = ["glicolaldeido"]
+energia_ativacao = 60.0
+delta_energia = 0.0
+probabilidade = 0.005
+catalisadores = { Mg = 5.0, glicolaldeido = 20.0 }
+zonas = { oceano = 0.3, atmosfera = 0.0 }
+justificativa = "Primeiro passo, muito lento sozinho; o glicolaldeído presente acelera (autocatálise) e o Mg²⁺ faz o papel do Ca(OH)2 da bancada. Mais lento no oceano diluído."
+
+[[reacao]]
+nome = "formose_triose"
+reagentes = ["glicolaldeido", "formaldeido"]
+produtos = ["gliceraldeido"]
+energia_ativacao = 50.0
+delta_energia = 0.0
+probabilidade = 0.05
+catalisadores = { Mg = 5.0 }
+zonas = { atmosfera = 0.0 }
+justificativa = "Glicolaldeído + formaldeído → gliceraldeído."
+
+[[reacao]]
+nome = "formose_ribose"
+reagentes = ["gliceraldeido", "glicolaldeido"]
+produtos = ["ribose"]
+energia_ativacao = 50.0
+delta_energia = 0.0
+probabilidade = 0.1
+catalisadores = { Mg = 5.0 }
+zonas = { atmosfera = 0.0 }
+justificativa = "Aldol de C3 + C2 dá pentoses; a ribose é uma delas (aqui representa todas). Tempo comprimido (etapa 2): taxa 3x maior para a ribose não faltar."
+
+[[reacao]]
+nome = "decomposicao_ribose"
+reagentes = ["ribose"]
+produtos = ["glicolaldeido", "gliceraldeido"]
+energia_ativacao = 110.0
+delta_energia = 0.0
+probabilidade = 5e-6
+zonas = { atmosfera = 0.0 }
+expoente_agua = 1.0
+justificativa = "Ribose é instável em água quente (Larralde, Robertson e Miller, 1995): meia-vida de horas a 100 °C. Tempo comprimido (etapa 2): 4x mais lenta, como se boratos e argilas a estabilizassem (Ricardo 2004)."
+
+[[reacao]]
+nome = "fotolise_ribose"
+reagentes = ["ribose"]
+produtos = ["glicolaldeido", "gliceraldeido"]
+energia_ativacao = 0.0
+delta_energia = 0.0
+probabilidade = 1.5e-4
+zonas = { atmosfera = 0.0 }
+uv = true
+justificativa = "UV quebra a ribose livre. Tempo comprimido (etapa 2): 3x mais lenta."
+
+[[reacao]]
+nome = "degradacao_gliceraldeido"
+reagentes = ["gliceraldeido"]
+produtos = []
+subprodutos = { metilglioxal = 1, H2O = 1 }
+energia_ativacao = 100.0
+delta_energia = 0.0
+probabilidade = 1e-5
+zonas = { atmosfera = 0.0 }
+justificativa = "Trioses desidratam em metilglioxal (o 'alcatrão' da formose)."
+
+[[reacao]]
+nome = "retroaldol_glicolaldeido"
+reagentes = ["glicolaldeido"]
+produtos = ["formaldeido", "formaldeido"]
+energia_ativacao = 100.0
+delta_energia = 0.0
+probabilidade = 5e-6
+zonas = { atmosfera = 0.0 }
+justificativa = "Glicolaldeído volta a formaldeído no calor."
+
+
+# Bases nitrogenadas: oligomerização de HCN (Oró) e rotas da ureia
+
+[[reacao]]
+nome = "dimero_hcn"
+reagentes = ["HCN", "HCN"]
+produtos = ["iminoacetonitrila"]
+energia_ativacao = 40.0
+delta_energia = 0.0
+probabilidade = 0.01
+zonas = { poca = 5.0, argila = 3.0, atmosfera = 0.0 }
+expoente_agua = -1.0
+justificativa = "HCN oligomeriza quando concentrado (poças que secam, gelo eutético)."
+
+[[reacao]]
+nome = "trimero_hcn"
+reagentes = ["iminoacetonitrila", "HCN"]
+produtos = ["aminomalononitrila"]
+energia_ativacao = 40.0
+delta_energia = 0.0
+probabilidade = 0.05
+zonas = { atmosfera = 0.0 }
+expoente_agua = -1.0
+justificativa = "Terceiro HCN."
+
+[[reacao]]
+nome = "tetramero_hcn"
+reagentes = ["aminomalononitrila", "HCN"]
+produtos = ["DAMN"]
+energia_ativacao = 40.0
+delta_energia = 0.0
+probabilidade = 0.05
+zonas = { atmosfera = 0.0 }
+expoente_agua = -1.0
+justificativa = "Tetrâmero: diaminomaleonitrila (DAMN)."
+
+[[reacao]]
+nome = "fotoisomerizacao_damn"
+reagentes = ["DAMN"]
+produtos = ["AICN"]
+energia_ativacao = 0.0
+delta_energia = 0.0
+probabilidade = 0.005
+zonas = { atmosfera = 0.0 }
+uv = true
+justificativa = "UV converte DAMN em AICN (Ferris e Orgel, 1966): passo-chave para purinas."
+
+[[reacao]]
+nome = "adenina"
+reagentes = ["AICN", "HCN"]
+produtos = ["adenina"]
+energia_ativacao = 40.0
+delta_energia = 0.0
+probabilidade = 0.05
+zonas = { atmosfera = 0.0 }
+expoente_agua = -1.0
+justificativa = "AICN + HCN → adenina: no total, 5 HCN (Oró, 1960)."
+
+[[reacao]]
+nome = "hidrolise_aicn"
+reagentes = ["AICN"]
+produtos = ["AICA"]
+subprodutos = { H2O = -1 }
+energia_ativacao = 60.0
+delta_energia = 0.0
+probabilidade = 5e-4
+zonas = { atmosfera = 0.0 }
+expoente_agua = 1.0
+justificativa = "AICN hidrolisa em AICA."
+
+[[reacao]]
+nome = "guanina"
+reagentes = ["AICA", "ureia"]
+produtos = ["guanina", "NH3"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 50.0
+delta_energia = 0.0
+probabilidade = 0.05
+zonas = { atmosfera = 0.0 }
+expoente_agua = -2.0
+justificativa = "AICA condensa com ureia/cianato em guanina; favorecido na secagem."
+
+[[reacao]]
+nome = "ureia"
+reagentes = ["cianamida"]
+produtos = ["ureia"]
+subprodutos = { H2O = -1 }
+energia_ativacao = 60.0
+delta_energia = 0.0
+probabilidade = 2e-3
+zonas = { atmosfera = 0.0 }
+expoente_agua = 1.0
+justificativa = "Cianamida hidrolisa em ureia. Tempo comprimido (etapa 2): 10x mais rápida."
+
+[[reacao]]
+nome = "citosina"
+reagentes = ["cianoacetileno", "ureia"]
+produtos = ["citosina"]
+energia_ativacao = 50.0
+delta_energia = 0.0
+probabilidade = 0.05
+zonas = { atmosfera = 0.0 }
+expoente_agua = -3.0
+justificativa = "Cianoacetileno + ureia concentrada (lagoa que evapora) → citosina (Robertson e Miller, 1995)."
+
+[[reacao]]
+nome = "desaminacao_citosina"
+reagentes = ["citosina"]
+produtos = ["uracila", "NH3"]
+subprodutos = { H2O = -1 }
+energia_ativacao = 100.0
+delta_energia = 0.0
+probabilidade = 2e-5
+zonas = { atmosfera = 0.0 }
+expoente_agua = 1.0
+justificativa = "Citosina desamina em uracila em água (rápido no calor)."
+
+[[reacao]]
+nome = "desaminacao_adenina"
+reagentes = ["adenina"]
+produtos = ["NH3"]
+subprodutos = { hipoxantina = 1, H2O = -1 }
+energia_ativacao = 100.0
+delta_energia = 0.0
+probabilidade = 2e-6
+zonas = { atmosfera = 0.0 }
+expoente_agua = 1.0
+justificativa = "Adenina desamina em hipoxantina."
+
+[[reacao]]
+nome = "desaminacao_guanina"
+reagentes = ["guanina"]
+produtos = ["NH3"]
+subprodutos = { xantina = 1, H2O = -1 }
+energia_ativacao = 100.0
+delta_energia = 0.0
+probabilidade = 2e-6
+zonas = { atmosfera = 0.0 }
+expoente_agua = 1.0
+justificativa = "Guanina desamina em xantina."
+
+
+# Nucleotídeos pelo caminho clássico: base + ribose → nucleosídeo; + fosfato → nucleotídeo
+
+[[reacao]]
+nome = "nucleosideo_a"
+reagentes = ["adenina", "ribose"]
+produtos = ["adenosina"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 60.0
+delta_energia = 3.0
+probabilidade = 0.05
+catalisadores = { Mg = 5.0 }
+zonas = { poca = 3.0, argila = 2.0, atmosfera = 0.0 }
+expoente_agua = -4.0
+justificativa = "Purina + ribose só condensam com secagem e calor, com rendimento baixo (Fuller, Sanchez e Orgel, 1972)."
+
+[[reacao]]
+nome = "nucleosideo_g"
+reagentes = ["guanina", "ribose"]
+produtos = ["guanosina"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 60.0
+delta_energia = 3.0
+probabilidade = 0.05
+catalisadores = { Mg = 5.0 }
+zonas = { poca = 3.0, argila = 2.0, atmosfera = 0.0 }
+expoente_agua = -4.0
+justificativa = "Como a adenosina."
+
+[[reacao]]
+nome = "nucleosideo_c"
+reagentes = ["citosina", "ribose"]
+produtos = ["citidina"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 60.0
+delta_energia = 3.0
+probabilidade = 0.05
+catalisadores = { Mg = 5.0 }
+zonas = { poca = 3.0, argila = 2.0, atmosfera = 0.0 }
+expoente_agua = -4.0
+justificativa = "Pirimidinas praticamente não se ligam à ribose livre: o 'problema do nucleosídeo' que motivou a rota de Sutherland. Tempo comprimido (etapa 2): taxa bem acima da real, representando caminhos de secagem com minerais que contornam o problema; sem isso quase não há nucleotídeos para polimerizar."
+
+[[reacao]]
+nome = "nucleosideo_u"
+reagentes = ["uracila", "ribose"]
+produtos = ["uridina"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 60.0
+delta_energia = 3.0
+probabilidade = 0.05
+catalisadores = { Mg = 5.0 }
+zonas = { poca = 3.0, argila = 2.0, atmosfera = 0.0 }
+expoente_agua = -4.0
+justificativa = "Como a citidina (inclusive a taxa comprimida)."
+
+[[reacao]]
+nome = "fosforilacao_a"
+reagentes = ["adenosina", "fosfato"]
+produtos = ["AMP"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 50.0
+delta_energia = 2.0
+probabilidade = 0.05
+catalisadores = { Mg = 10.0, ureia = 5.0 }
+zonas = { poca = 3.0, argila = 5.0, atmosfera = 0.0 }
+expoente_agua = -4.0
+justificativa = "Fosforilação em ureia/formamida com secagem; Mg²⁺ estabiliza o fosfato; argila adsorve e concentra."
+
+[[reacao]]
+nome = "fosforilacao_g"
+reagentes = ["guanosina", "fosfato"]
+produtos = ["GMP"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 50.0
+delta_energia = 2.0
+probabilidade = 0.05
+catalisadores = { Mg = 10.0, ureia = 5.0 }
+zonas = { poca = 3.0, argila = 5.0, atmosfera = 0.0 }
+expoente_agua = -4.0
+justificativa = "Como AMP."
+
+[[reacao]]
+nome = "fosforilacao_c"
+reagentes = ["citidina", "fosfato"]
+produtos = ["CMP"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 50.0
+delta_energia = 2.0
+probabilidade = 0.05
+catalisadores = { Mg = 10.0, ureia = 5.0 }
+zonas = { poca = 3.0, argila = 5.0, atmosfera = 0.0 }
+expoente_agua = -4.0
+justificativa = "Como AMP."
+
+[[reacao]]
+nome = "fosforilacao_u"
+reagentes = ["uridina", "fosfato"]
+produtos = ["UMP"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 50.0
+delta_energia = 2.0
+probabilidade = 0.05
+catalisadores = { Mg = 10.0, ureia = 5.0 }
+zonas = { poca = 3.0, argila = 5.0, atmosfera = 0.0 }
+expoente_agua = -4.0
+justificativa = "Como AMP."
+
+
+# Rota de Sutherland (Powner, Gerland e Sutherland, 2009): pirimidinas sem ribose nem base livres
+
+[[reacao]]
+nome = "aminooxazol"
+reagentes = ["cianamida", "glicolaldeido"]
+produtos = ["aminooxazol"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 40.0
+delta_energia = 0.0
+probabilidade = 0.05
+catalisadores = { fosfato = 10.0 }
+zonas = { atmosfera = 0.0 }
+justificativa = "Cianamida + glicolaldeído em pH neutro, catalisado por fosfato."
+
+[[reacao]]
+nome = "aminooxazolina"
+reagentes = ["aminooxazol", "gliceraldeido"]
+produtos = ["aminooxazolina"]
+energia_ativacao = 40.0
+delta_energia = 0.0
+probabilidade = 0.05
+zonas = { atmosfera = 0.0 }
+justificativa = "2-aminooxazol + gliceraldeído → pentose-aminooxazolina (inclui a arabinose)."
+
+[[reacao]]
+nome = "anidronucleosideo"
+reagentes = ["aminooxazolina", "cianoacetileno"]
+produtos = ["anidronucleosideo"]
+energia_ativacao = 40.0
+delta_energia = 0.0
+probabilidade = 0.05
+zonas = { atmosfera = 0.0 }
+justificativa = "+ cianoacetileno → anidronucleosídeo de citosina."
+
+[[reacao]]
+nome = "cmp_sutherland"
+reagentes = ["anidronucleosideo", "fosfato"]
+produtos = ["CMP"]
+energia_ativacao = 50.0
+delta_energia = 2.0
+probabilidade = 0.05
+catalisadores = { ureia = 5.0 }
+zonas = { poca = 3.0, atmosfera = 0.0 }
+expoente_agua = -3.0
+justificativa = "Fosforilação em ureia com secagem dá o nucleotídeo de citosina ativado (aqui, CMP)."
+
+[[reacao]]
+nome = "uv_cmp_ump"
+reagentes = ["CMP"]
+produtos = ["UMP", "NH3"]
+subprodutos = { H2O = -1 }
+energia_ativacao = 0.0
+delta_energia = 0.0
+probabilidade = 0.002
+zonas = { atmosfera = 0.0 }
+uv = true
+justificativa = "UV converte parte da citidina em uridina e destrói isômeros errados: a luz 'purifica' a rota."
+
+
+# Hidrólise: ligações quebram em água livre, mais rápido no calor
+
+[[reacao]]
+nome = "hidrolise_adenosina"
+reagentes = ["adenosina"]
+produtos = ["adenina", "ribose"]
+subprodutos = { H2O = -1 }
+energia_ativacao = 100.0
+delta_energia = 0.0
+probabilidade = 2e-5
+zonas = { atmosfera = 0.0 }
+expoente_agua = 3.0
+justificativa = "Ligação glicosídica quebra em água; quase não quebra seca."
+
+[[reacao]]
+nome = "hidrolise_guanosina"
+reagentes = ["guanosina"]
+produtos = ["guanina", "ribose"]
+subprodutos = { H2O = -1 }
+energia_ativacao = 100.0
+delta_energia = 0.0
+probabilidade = 2e-5
+zonas = { atmosfera = 0.0 }
+expoente_agua = 3.0
+justificativa = "Como a adenosina."
+
+[[reacao]]
+nome = "hidrolise_citidina"
+reagentes = ["citidina"]
+produtos = ["citosina", "ribose"]
+subprodutos = { H2O = -1 }
+energia_ativacao = 100.0
+delta_energia = 0.0
+probabilidade = 1e-5
+zonas = { atmosfera = 0.0 }
+expoente_agua = 3.0
+justificativa = "Pirimidinas são mais estáveis que purinas."
+
+[[reacao]]
+nome = "hidrolise_uridina"
+reagentes = ["uridina"]
+produtos = ["uracila", "ribose"]
+subprodutos = { H2O = -1 }
+energia_ativacao = 100.0
+delta_energia = 0.0
+probabilidade = 1e-5
+zonas = { atmosfera = 0.0 }
+expoente_agua = 3.0
+justificativa = "Como a citidina."
+
+[[reacao]]
+nome = "hidrolise_amp"
+reagentes = ["AMP"]
+produtos = ["adenosina", "fosfato"]
+subprodutos = { H2O = -1 }
+energia_ativacao = 90.0
+delta_energia = 0.0
+probabilidade = 5e-6
+zonas = { atmosfera = 0.0 }
+expoente_agua = 3.0
+justificativa = "O fosfoéster do monofosfato hidrolisa devagar em água (meia-vida de anos sem catalisador), bem mais devagar que a espinha do RNA; acelera no calor."
+
+[[reacao]]
+nome = "hidrolise_gmp"
+reagentes = ["GMP"]
+produtos = ["guanosina", "fosfato"]
+subprodutos = { H2O = -1 }
+energia_ativacao = 90.0
+delta_energia = 0.0
+probabilidade = 5e-6
+zonas = { atmosfera = 0.0 }
+expoente_agua = 3.0
+justificativa = "Como AMP."
+
+[[reacao]]
+nome = "hidrolise_cmp"
+reagentes = ["CMP"]
+produtos = ["citidina", "fosfato"]
+subprodutos = { H2O = -1 }
+energia_ativacao = 90.0
+delta_energia = 0.0
+probabilidade = 5e-6
+zonas = { atmosfera = 0.0 }
+expoente_agua = 3.0
+justificativa = "Como AMP."
+
+[[reacao]]
+nome = "hidrolise_ump"
+reagentes = ["UMP"]
+produtos = ["uridina", "fosfato"]
+subprodutos = { H2O = -1 }
+energia_ativacao = 90.0
+delta_energia = 0.0
+probabilidade = 5e-6
+zonas = { atmosfera = 0.0 }
+expoente_agua = 3.0
+justificativa = "Como AMP."
+
+
+# ============================================================================
+# Ligações covalentes e compostos. Uma ligação junta duas partículas com uma
+# mola; a molécula vira uma cadeia (polímero ou lipídio). Formar uma ligação
+# de condensação libera água; quebrar (hidrólise) consome água.
+# ============================================================================
+
+[[ligacao]]
+nome = "carbono_carbono"
+especies = ["carboxila", "cauda", "cauda_ponta"]
+mola = 30.0
+justificativa = "Ligação C–C da cadeia do ácido graxo. Não se forma aqui (o ácido graxo chega pronto das fontes) e é estável na escala de tempo simulada."
+
+[ligacao.quebra]
+probabilidade = 0.0
+energia_ativacao = 0.0
+justificativa = "C–C não hidrolisa em água; a degradação de lipídios entra pelo sumidouro."
+
+[[ligacao]]
+nome = "fosfodiester"
+especies = ["AMP", "GMP", "CMP", "UMP"]
+subprodutos = { H2O = 1 }
+mola = 30.0
+justificativa = "Liga o fosfato de um nucleotídeo à ribose do seguinte: é a espinha do RNA. Cada ligação libera uma água (condensação), então é difícil em água livre e favorecida na secagem."
+
+[ligacao.formacao]
+probabilidade = 2e-3
+energia_ativacao = 50.0
+delta_energia = 0.1
+expoente_agua = -4.0
+zonas = { argila = 40.0, atmosfera = 0.0 }
+catalisadores = { Mg = 3.0 }
+justificativa = "Na argila (montmorilonita), nucleotídeos ativados formam cadeias de 10 a 50 elos (Ferris 1996); em poças, ciclos de secagem também alongam cadeias (Deamer). Em água livre a condensação é desfavorável (a água empurra o equilíbrio para a hidrólise): o expoente -4 da água faz a taxa cair mais de 100 vezes entre a poça seca e o mar. Mg2+ ajuda a posicionar o fosfato. Tempo comprimido: taxa base 4x maior e custo de energia baixo (0,1), como se os nucleotídeos já viessem ativados (imidazolídeos, como nos experimentos de Ferris)."
+
+[ligacao.quebra]
+probabilidade = 3e-5
+energia_ativacao = 80.0
+expoente_agua = 3.0
+zonas = { argila = 0.3, atmosfera = 0.0 }
+justificativa = "A hidrólise do RNA precisa de água e acelera com o calor; adsorvido na argila, o RNA fica protegido (Franchi e Gallori 2005)."
+
+[[ligacao]]
+nome = "peptidica"
+especies = ["glicina", "alanina", "serina"]
+subprodutos = { H2O = 1 }
+mola = 30.0
+justificativa = "Liga o carboxila de um aminoácido ao amino do seguinte: é a espinha de um peptídeo. Também é uma condensação."
+
+[ligacao.formacao]
+probabilidade = 2.5e-4
+energia_ativacao = 55.0
+delta_energia = 0.5
+expoente_agua = -4.0
+zonas = { argila = 5.0, atmosfera = 0.0 }
+justificativa = "Ciclos de secagem e molhagem formam peptídeos (Forsythe et al. 2015) e argilas catalisam a ligação (Bujdák e Rode); em água livre ela quase não se forma."
+
+[ligacao.quebra]
+probabilidade = 2e-5
+energia_ativacao = 85.0
+expoente_agua = 3.0
+zonas = { argila = 0.3, atmosfera = 0.0 }
+justificativa = "A ligação peptídica é bem mais estável que a do RNA (meia-vida de anos contra dias em água neutra), mas também hidrolisa no calor."
+
+[[composto]]
+nome = "acido_graxo"
+rotulo = "ácido graxo (C10)"
+contas = ["carboxila", "cauda", "cauda_ponta"]
+justificativa = "Ácido decanoico: curto o bastante para se formar por síntese do tipo Fischer–Tropsch nas fontes (McCollom 1999) e longo o bastante para formar vesículas (Apel, Deamer e Mautner 2002)."
+
+
+# ============================================================================
+# Fontes contínuas (partículas por tick) e escapes.
+# ============================================================================
+
+[[injecao]]
+especie = "CH4"
+zona = "atmosfera"
+taxa = 0.08
+justificativa = "Vulcanismo e serpentinização repõem metano."
+
+[[injecao]]
+especie = "NH3"
+zona = "atmosfera"
+taxa = 0.04
+justificativa = "Vulcões repõem amônia, que o UV destrói."
+
+[[injecao]]
+especie = "CO2"
+zona = "atmosfera"
+taxa = 0.02
+justificativa = "Vulcões emitem CO2."
+
+[[injecao]]
+especie = "H2"
+zona = "fonte"
+taxa = 0.05
+justificativa = "Serpentinização nas fontes alcalinas libera H2 continuamente."
+
+[[injecao]]
+especie = "CO2"
+zona = "fonte"
+taxa = 0.02
+justificativa = "CO2 dissolvido chega às fontes pela água do mar."
+
+[[injecao]]
+especie = "Fe"
+zona = "fonte"
+taxa = 0.01
+justificativa = "Fontes liberam ferro ferroso."
+
+[[injecao]]
+especie = "fosfato"
+zona = "poca"
+taxa = 0.005
+justificativa = "Schreibersita de meteoritos libera fosfato reativo nas poças (Pasek)."
+
+[[injecao]]
+especie = "acido_graxo"
+zona = "fonte"
+taxa = 0.01
+justificativa = "Síntese do tipo Fischer–Tropsch: CO e H2 sobre minerais de ferro e níquel nas fontes formam ácidos graxos (McCollom, Ritter e Simoneit 1999). É uma cadeia longa de passos; entra aqui como fonte."
+
+[[injecao]]
+especie = "acido_graxo"
+zona = "poca"
+taxa = 0.002
+justificativa = "Meteoritos carbonáceos (como Murchison) trazem ácidos monocarboxílicos que formam vesículas (Deamer 1985)."
+
+[[sumidouro]]
+especie = "carboxila"
+zona = "oceano"
+probabilidade = 4e-5
+justificativa = "Ácidos graxos se precipitam com Ca2+/Mg2+ e sedimentam no fundo do oceano aberto; sem isso, eles só se acumulariam."
+
+[[sumidouro]]
+especie = "carboxila"
+zona = "poca"
+probabilidade = 1e-5
+justificativa = "Nas poças, parte dos ácidos graxos fica presa nas crostas minerais quando a água seca."
+
+[[sumidouro]]
+especie = "carboxila"
+zona = "fonte"
+probabilidade = 4e-5
+justificativa = "Perto das fontes, os ácidos graxos também se precipitam com o ferro e os carbonatos das chaminés."
+
+[[escape]]
+especie = "H2"
+faixa_topo = 15.0
+probabilidade = 0.002
+justificativa = "H2 é leve demais para a gravidade segurar: escapa para o espaço."
+
+# ============================================================================
+# Composição inicial.
+# ============================================================================
+
+[[inicial]]
+especie = "CH4"
+quantidade = 1500
+zona = "atmosfera"
+
+[[inicial]]
+especie = "NH3"
+quantidade = 800
+zona = "atmosfera"
+
+[[inicial]]
+especie = "CO2"
+quantidade = 800
+zona = "atmosfera"
+
+[[inicial]]
+especie = "H2"
+quantidade = 1000
+zona = "atmosfera"
+
+[[inicial]]
+especie = "NH3"
+quantidade = 1500
+zona = "oceano"
+
+[[inicial]]
+especie = "CO2"
+quantidade = 1500
+zona = "oceano"
+
+[[inicial]]
+especie = "fosfato"
+quantidade = 500
+zona = "oceano"
+
+[[inicial]]
+especie = "Mg"
+quantidade = 500
+zona = "oceano"
+
+[[inicial]]
+especie = "Fe"
+quantidade = 300
+zona = "oceano"
+
+[[inicial]]
+especie = "Zn"
+quantidade = 100
+zona = "oceano"
+
+[[inicial]]
+especie = "fosfato"
+quantidade = 150
+zona = "poca"
+
+[[inicial]]
+especie = "Mg"
+quantidade = 100
+zona = "poca"
+
+[[inicial]]
+especie = "NH3"
+quantidade = 150
+zona = "poca"
+
+[[inicial]]
+especie = "Fe"
+quantidade = 200
+zona = "fonte"

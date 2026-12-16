@@ -15,7 +15,7 @@ fn main() {
     let ticks: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(6000);
     let lado: f32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(150.0);
     let contas: u32 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(3);
-    let mut c = ConfigQuimica::de_toml(include_str!("../../../config/terra-primitiva.toml"))
+    let mut c = ConfigQuimica::de_toml(include_str!("../../../config/terra-primitiva-2d.toml"))
         .expect("config");
     c.mundo.largura = lado;
     c.mundo.altura = lado;

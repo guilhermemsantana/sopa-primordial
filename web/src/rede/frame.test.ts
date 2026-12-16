@@ -47,6 +47,27 @@ describe('decodificarFrame', () => {
     expect(() => decodificarFrame(buf.slice(0, buf.byteLength - 4))).toThrow();
   });
 
+  it('lê a profundidade e o z (mundo 3D) antes das ligações', () => {
+    const n = 3;
+    const corpo = montar(n);
+    const buf = new ArrayBuffer(corpo.byteLength + 4 + 2 * n + 4 + 8);
+    new Uint8Array(buf).set(new Uint8Array(corpo));
+    const dv = new DataView(buf);
+    dv.setUint16(2, 1 | 2, true);
+    let o = corpo.byteLength;
+    dv.setFloat32(o, 480, true);
+    o += 4;
+    [0, 32768, 65535].forEach((v, k) => dv.setUint16(o + 2 * k, v, true));
+    o += 2 * n;
+    dv.setUint32(o, 1, true);
+    dv.setUint32(o + 4, 0, true);
+    dv.setUint32(o + 8, 2, true);
+    const f = decodificarFrame(buf);
+    expect(f.profundidade).toBe(480);
+    expect(Array.from(f.z)).toEqual([0, 32768, 65535]);
+    expect(Array.from(f.ligacoes)).toEqual([0, 2]);
+  });
+
   it('rejeita frame truncado ou com magia errada', () => {
     expect(() => decodificarFrame(montar(5).slice(0, 40))).toThrow();
     const ruim = montar(1);

@@ -53,11 +53,18 @@ pub struct ConfigQuimica {
     pub inicial: Vec<Inicial>,
 }
 
+fn zero_f32(v: &f32) -> bool {
+    *v == 0.0
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CfgMundo {
     pub largura: f32,
     pub altura: f32,
+    /// Profundidade (eixo z). Ausente ou 0 = mundo 2D.
+    #[serde(default, skip_serializing_if = "zero_f32")]
+    pub profundidade: f32,
     pub semente: u64,
     /// Limite de partículas: injeções param ao atingi-lo.
     pub max_particulas: u32,
@@ -75,6 +82,19 @@ pub struct CfgFisica {
     pub temperatura_referencia: f32,
     /// Massa (Da) que tem inércia 1. A inércia é sqrt(massa / referência).
     pub massa_referencia: f32,
+    /// Multiplica a probabilidade de toda reação entre duas moléculas (e de
+    /// formar ligação). Em 3D, com a mesma distância média entre moléculas, cada
+    /// uma encosta em menos vizinhas por tick que em 2D; este fator compensa.
+    #[serde(default = "um", skip_serializing_if = "e_um")]
+    pub encontros: f32,
+}
+
+fn um() -> f32 {
+    1.0
+}
+
+fn e_um(v: &f32) -> bool {
+    *v == 1.0
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -137,6 +157,14 @@ pub struct CfgAmbiente {
     /// Centros (x) das fontes hidrotermais, no fundo.
     #[serde(default)]
     pub fontes_x: Vec<f32>,
+    /// Centros (z) das fontes, em 3D (um por fonte; ausente = no meio da profundidade).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fontes_z: Vec<f32>,
+    /// Só em 3D: força que prende à superfície da argila (o fundo das poças)
+    /// as moléculas que a argila adsorve. Elas passam a andar sobre um plano,
+    /// como na montmorilonita real. 0 = desligado.
+    #[serde(default, skip_serializing_if = "e_zero_f32")]
+    pub argila_superficie: f32,
     #[serde(default)]
     pub fonte_largura: f32,
     #[serde(default)]
@@ -559,6 +587,33 @@ impl ConfigQuimica {
         if !(m.largura >= 50.0 && m.altura >= 50.0 && m.largura <= 1e5 && m.altura <= 1e5) {
             return Err(ErroConfig::Outro(
                 "mundo: tamanho fora de 50..100000".into(),
+            ));
+        }
+        if !(m.profundidade == 0.0 || (50.0..=1e5).contains(&m.profundidade)) {
+            return Err(ErroConfig::Outro(
+                "mundo: profundidade 0 (2D) ou 50..100000".into(),
+            ));
+        }
+        let a = &self.ambiente;
+        if a.argila_superficie != 0.0
+            && (m.profundidade == 0.0 || !(0.0..=100.0).contains(&a.argila_superficie))
+        {
+            return Err(ErroConfig::Outro(
+                "ambiente.argila_superficie: só em 3D, entre 0 e 100".into(),
+            ));
+        }
+        if !a.fontes_z.is_empty() && (a.fontes_z.len() != a.fontes_x.len() || m.profundidade == 0.0)
+        {
+            return Err(ErroConfig::Outro(
+                "ambiente.fontes_z: só em 3D, um valor por fonte de fontes_x".into(),
+            ));
+        }
+        if !(0.01..=100.0).contains(&self.fisica.encontros) {
+            return Err(ErroConfig::Outro("fisica.encontros: 0,01..100".into()));
+        }
+        if m.profundidade > 0.0 && self.energia.difusao > 1.0 / 6.0 {
+            return Err(ErroConfig::Outro(
+                "energia.difusao: em 3D, no máximo 1/6 (seis vizinhas)".into(),
             ));
         }
         if self.especies.is_empty() || self.especies.len() > 254 {

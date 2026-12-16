@@ -4,7 +4,7 @@ import { useEffect } from 'preact/hooks';
 import type { Conexao } from '../rede/conexao';
 import type { Velocidade } from '../tipos/Velocidade';
 import { PALETA } from '../render/paleta';
-import { aviso, conectado, fpsTela, infoMundo, regras, status } from '../estado/estado';
+import { aviso, conectado, fpsTela, infoMundo, regras, selecao, status } from '../estado/estado';
 import { PainelQuimica } from './Quimica';
 
 const NOME_BORDA = { toroidal: 'toroidais', paredes: 'paredes', toro_x: 'laterais dão a volta' } as const;
@@ -12,6 +12,10 @@ const NOME_BORDA = { toroidal: 'toroidais', paredes: 'paredes', toro_x: 'laterai
 interface Props {
   conexao: Conexao;
   enquadrar: () => void;
+  /** Vai até a molécula selecionada e passa a segui-la. */
+  focar: () => void;
+  /** Desfaz a seleção. */
+  soltar: () => void;
 }
 
 const VELOCIDADES: [Velocidade, string, string][] = [
@@ -24,7 +28,7 @@ const numero = new Intl.NumberFormat('pt-BR');
 const abreviar = (s: string) => (s.length > 10 ? `${s.slice(0, 4)}…${s.slice(-4)}` : s);
 const decimal = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 
-export function App({ conexao, enquadrar }: Props) {
+export function App({ conexao, enquadrar, focar, soltar }: Props) {
   const s = status.value;
   const info = infoMundo.value;
   const pausado = s?.pausado ?? false;
@@ -32,16 +36,18 @@ export function App({ conexao, enquadrar }: Props) {
   const alternar = () => conexao.enviar({ tipo: pausado ? 'continuar' : 'pausar' });
   const passo = () => conexao.enviar({ tipo: 'passo', ticks: 1 });
 
-  // Atalhos: espaço = play/pausa, "." = passo, "f" = enquadrar, "s" = snapshot.
+  // Atalhos: espaço = play/pausa, "." = passo, "f" = enquadrar, "p" = snapshot,
+  // "c" = ir até a molécula selecionada. WASD/QE (voo) ficam em main.tsx.
   useEffect(() => {
     const tecla = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey) return;
       if (e.key === ' ') {
         e.preventDefault();
         alternar();
       } else if (e.key === '.') passo();
       else if (e.key === 'f') enquadrar();
-      else if (e.key === 's') conexao.enviar({ tipo: 'salvar_snapshot', rotulo: null });
+      else if (e.key === 'c') focar();
+      else if (e.key === 'p') conexao.enviar({ tipo: 'salvar_snapshot', rotulo: null });
     };
     addEventListener('keydown', tecla);
     return () => removeEventListener('keydown', tecla);
@@ -79,7 +85,7 @@ export function App({ conexao, enquadrar }: Props) {
         </div>
 
         <div class="grupo">
-          <button onClick={() => conexao.enviar({ tipo: 'salvar_snapshot', rotulo: null })} title="Salvar snapshot agora (tecla s)">
+          <button onClick={() => conexao.enviar({ tipo: 'salvar_snapshot', rotulo: null })} title="Salvar snapshot agora (tecla p)">
             Salvar snapshot
           </button>
           <button onClick={enquadrar} title="Enquadrar o mundo inteiro (tecla f ou duplo clique)">
@@ -114,6 +120,14 @@ export function App({ conexao, enquadrar }: Props) {
               '–'
             )}
           </dd>
+          <dt>Mundo</dt>
+          <dd>
+            {info
+              ? info.config.profundidade
+                ? `3D, ${info.config.largura}×${info.config.altura}×${info.config.profundidade}`
+                : `2D, ${info.config.largura}×${info.config.altura}`
+              : '–'}
+          </dd>
           <dt>Bordas</dt>
           <dd>{info ? NOME_BORDA[info.config.borda] : '–'}</dd>
           <dt>Último snapshot</dt>
@@ -133,10 +147,56 @@ export function App({ conexao, enquadrar }: Props) {
 
       {info?.quimica && <PainelQuimica q={info.quimica} />}
 
+      {selecao.value && <CartaoMolecula focar={focar} soltar={soltar} />}
+
       {!conectado.value && <div class="faixa">Sem conexão com o servidor. Tentando de novo…</div>}
       {aviso.value && <div class={aviso.value.erro ? 'aviso erro' : 'aviso'}>{aviso.value.texto}</div>}
 
-      <footer class="dica">Arraste para mover · roda ou pinça para zoom · espaço pausa · duplo clique enquadra</footer>
+      <footer class="dica">
+        Arraste para girar · botão direito ou Shift arrasta · roda ou pinça aproxima · WASD voa, Q/E desce e sobe
+        (Shift acelera) · clique seleciona, duplo clique segue · F enquadra · espaço pausa
+      </footer>
+    </div>
+  );
+}
+
+/** Cartão da molécula selecionada: espécie, onde está e o tamanho da cadeia. */
+function CartaoMolecula({ focar, soltar }: { focar: () => void; soltar: () => void }) {
+  const s = selecao.value!;
+  const q = infoMundo.value?.quimica;
+  const esp = q?.especies[s.tipo];
+  let zona = '';
+  if (q) {
+    const z = q.zonas;
+    const cfg = infoMundo.value!.config;
+    const cx = Math.min(Math.floor((s.x / cfg.largura) * z.colunas), z.colunas - 1);
+    const cy = Math.min(Math.floor((s.y / cfg.altura) * z.linhas), z.linhas - 1);
+    const prof = cfg.profundidade ?? 0;
+    const cz = prof > 0 ? Math.min(Math.floor((s.z / prof) * z.camadas), z.camadas - 1) : 0;
+    zona = z.nomes[z.zona[(cz * z.linhas + cy) * z.colunas + cx]] ?? '';
+  }
+  const NOME_ZONA: Record<string, string> = {
+    atmosfera: 'atmosfera', poca: 'poça', argila: 'argila', oceano: 'oceano', fonte: 'fonte hidrotermal', uniforme: 'meio uniforme',
+  };
+  return (
+    <div class="cartao-molecula">
+      <div class="titulo">
+        <i style={{ background: esp ? `rgb(${esp.cor.join(',')})` : PALETA[s.tipo % PALETA.length] }} />
+        <strong>{esp ? esp.rotulo : `Tipo ${s.tipo}`}</strong>
+        <button class="fechar" onClick={soltar} title="Desfazer a seleção (Esc)">
+          ×
+        </button>
+      </div>
+      {esp && <div class="fraco">{q!.grupos[esp.grupo]} · {decimal.format(esp.massa)} Da</div>}
+      {zona && <div>Na {NOME_ZONA[zona] ?? zona}</div>}
+      {s.tamanho > 1 && <div>Parte de uma molécula de {s.tamanho} contas ligadas</div>}
+      <div class="fraco mono">
+        ({decimal.format(s.x)}, {decimal.format(s.y)}, {decimal.format(s.z)})
+      </div>
+      {esp?.justificativa && <p class="fraco">{esp.justificativa}</p>}
+      <button onClick={focar} title="Aproxima e segue a molécula (tecla c ou duplo clique)">
+        Ir até ela e seguir
+      </button>
     </div>
   );
 }

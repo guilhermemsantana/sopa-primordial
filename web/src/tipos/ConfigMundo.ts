@@ -4,7 +4,12 @@ import type { Borda } from "./Borda";
 /**
  * Configuração fixa do mundo (não muda depois da criação).
  */
-export type ConfigMundo = { largura: number, altura: number, borda: Borda, 
+export type ConfigMundo = { largura: number, altura: number, 
+/**
+ * Profundidade (eixo z). 0 = mundo 2D (não aparece no JSON, então
+ * universos 2D antigos mantêm o mesmo hash).
+ */
+profundidade?: number, borda: Borda, 
 /**
  * Semente explícita de toda a aleatoriedade do mundo.
  */

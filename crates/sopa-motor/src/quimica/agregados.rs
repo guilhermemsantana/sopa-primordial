@@ -71,46 +71,68 @@ pub fn calcular(m: &Mundo) -> Agregados {
     let esp = m.espaco();
     let rmax = q.tab.raio.iter().copied().fold(0.0f32, f32::max);
     let lado = 3.0 * rmax;
-    let (cw, ch) = (
+    let (cw, ch, cd) = (
         ((esp.largura / lado) as usize).max(1),
         ((esp.altura / lado) as usize).max(1),
+        if esp.tres_d() {
+            ((esp.profundidade / lado) as usize).max(1)
+        } else {
+            1
+        },
     );
-    let celula = |x: f32, y: f32| {
-        let cx = ((x / esp.largura * cw as f32) as usize).min(cw - 1);
-        let cy = ((y / esp.altura * ch as f32) as usize).min(ch - 1);
-        (cx, cy)
+    let celula = |i: usize| {
+        let cx = ((p.x[i] / esp.largura * cw as f32) as usize).min(cw - 1);
+        let cy = ((p.y[i] / esp.altura * ch as f32) as usize).min(ch - 1);
+        let cz = if cd > 1 {
+            ((p.z[i] / esp.profundidade * cd as f32) as usize).min(cd - 1)
+        } else {
+            0
+        };
+        (cx, cy, cz)
     };
-    let mut baldes: Vec<Vec<u32>> = vec![Vec::new(); cw * ch];
+    let mut baldes: Vec<Vec<u32>> = vec![Vec::new(); cw * ch * cd];
     for (i, _) in cauda.iter().enumerate().filter(|(_, c)| **c) {
-        let (cx, cy) = celula(p.x[i], p.y[i]);
-        baldes[cy * cw + cx].push(i as u32);
+        let (cx, cy, cz) = celula(i);
+        baldes[(cz * ch + cy) * cw + cx].push(i as u32);
     }
+    let kz = if cd > 1 { 1i32 } else { 0 };
     let mut pai: Vec<u32> = (0..n as u32).collect();
     for i in 0..n {
         if !cauda[i] {
             continue;
         }
-        let (cx, cy) = celula(p.x[i], p.y[i]);
+        let (cx, cy, cz) = celula(i);
         let ri = q.tab.raio[p.tipo[i] as usize];
-        for dy in -1i32..=1 {
-            for dx in -1i32..=1 {
-                let (nx, ny) = (cx as i32 + dx, cy as i32 + dy);
-                let (nx, ny) = (
-                    nx.rem_euclid(cw as i32) as usize,
-                    ny.rem_euclid(ch as i32) as usize,
-                );
-                for &j in &baldes[ny * cw + nx] {
-                    let j = j as usize;
-                    if j <= i {
+        let mut vistos: Vec<usize> = Vec::with_capacity(27);
+        for dz in -kz..=kz {
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    let (nx, ny, nz) = (cx as i32 + dx, cy as i32 + dy, cz as i32 + dz);
+                    let (nx, ny, nz) = (
+                        nx.rem_euclid(cw as i32) as usize,
+                        ny.rem_euclid(ch as i32) as usize,
+                        nz.rem_euclid(cd as i32) as usize,
+                    );
+                    let b = (nz * ch + ny) * cw + nx;
+                    // Grades pequenas repetem células ao dar a volta.
+                    if vistos.contains(&b) {
                         continue;
                     }
-                    let rj = q.tab.raio[p.tipo[j] as usize];
-                    let (vx, vy) = esp.vetor(p.x[i], p.y[i], p.x[j], p.y[j]);
-                    let lim = 1.5 * (ri + rj);
-                    if vx * vx + vy * vy < lim * lim {
-                        let (a, b) = (raiz(&mut pai, i as u32), raiz(&mut pai, j as u32));
-                        if a != b {
-                            pai[a.max(b) as usize] = a.min(b);
+                    vistos.push(b);
+                    for &j in &baldes[b] {
+                        let j = j as usize;
+                        if j <= i {
+                            continue;
+                        }
+                        let rj = q.tab.raio[p.tipo[j] as usize];
+                        let [vx, vy, vz] =
+                            esp.vetor3([p.x[i], p.y[i], p.z[i]], [p.x[j], p.y[j], p.z[j]]);
+                        let lim = 1.5 * (ri + rj);
+                        if vx * vx + vy * vy + vz * vz < lim * lim {
+                            let (a, b) = (raiz(&mut pai, i as u32), raiz(&mut pai, j as u32));
+                            if a != b {
+                                pai[a.max(b) as usize] = a.min(b);
+                            }
                         }
                     }
                 }
@@ -168,13 +190,13 @@ pub fn calcular(m: &Mundo) -> Agregados {
     }
     for lista in membros.iter().filter(|l| !l.is_empty()) {
         let base = lista[0];
-        let (bx, by) = (p.x[base], p.y[base]);
+        let b = [p.x[base], p.y[base], p.z[base]];
         // Centro em coordenadas relativas à primeira cabeça (vale no toro).
         let mut cab = Vec::new();
         let mut cau = Vec::new();
         for &h in lista {
             for k in ligacoes::molecula(&q.lig, h) {
-                let v = esp.vetor(bx, by, p.x[k], p.y[k]);
+                let v = esp.vetor3(b, [p.x[k], p.y[k], p.z[k]]);
                 if k == h {
                     cab.push(v);
                 } else if cauda[k] {
@@ -183,9 +205,13 @@ pub fn calcular(m: &Mundo) -> Agregados {
             }
         }
         let todos = cab.len() + cau.len();
-        let cx = cab.iter().chain(&cau).map(|v| v.0 as f64).sum::<f64>() / todos as f64;
-        let cy = cab.iter().chain(&cau).map(|v| v.1 as f64).sum::<f64>() / todos as f64;
-        let dist = |v: &(f32, f32)| ((v.0 as f64 - cx).powi(2) + (v.1 as f64 - cy).powi(2)).sqrt();
+        let centro =
+            |e: usize| cab.iter().chain(&cau).map(|v| v[e] as f64).sum::<f64>() / todos as f64;
+        let (cx, cy, cz) = (centro(0), centro(1), centro(2));
+        let dist = |v: &[f32; 3]| {
+            ((v[0] as f64 - cx).powi(2) + (v[1] as f64 - cy).powi(2) + (v[2] as f64 - cz).powi(2))
+                .sqrt()
+        };
         soma_cab += cab.iter().map(dist).sum::<f64>() / cab.len() as f64;
         soma_cau += cau.iter().map(dist).sum::<f64>() / cau.len().max(1) as f64;
     }

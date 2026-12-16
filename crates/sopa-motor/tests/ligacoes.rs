@@ -5,11 +5,11 @@ use sopa_motor::quimica::ligacoes::{self, NENHUMA};
 use sopa_motor::quimica::{agregados, metricas};
 use sopa_motor::{ConfigQuimica, Mundo};
 
-const TERRA: &str = include_str!("../../../config/terra-primitiva.toml");
+const TERRA: &str = include_str!("../../../config/terra-primitiva-2d.toml");
 
 /// Bancada: ambiente uniforme, sem fontes nem sumidouros, com a composição dada.
 fn bancada(agua: f32, lado: f32, inicial: &[(&str, u32)]) -> ConfigQuimica {
-    let mut c = ConfigQuimica::de_toml(TERRA).expect("terra-primitiva.toml válido");
+    let mut c = ConfigQuimica::de_toml(TERRA).expect("terra-primitiva-2d.toml válido");
     c.mundo.largura = lado;
     c.mundo.altura = lado;
     c.ambiente.modo = ModoAmbiente::Uniforme;

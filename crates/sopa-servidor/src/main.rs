@@ -4,7 +4,8 @@
 //! interface web em http://127.0.0.1:7878.
 //!
 //! ```text
-//! cargo run --release                         # abre (ou cria) worlds/terra-primitiva
+//! cargo run --release                         # abre (ou cria) worlds/terra-primitiva-3d
+//! cargo run --release -- --mundo terra-primitiva   # um universo 2D antigo continua abrindo
 //! cargo run --release -- --mundo outro        # outro universo (química, terra-primitiva.toml)
 //! cargo run --release -- --mundo seco --config config/meu.toml --semente 42
 //! cargo run --release -- --mundo livre --modo-livre --particulas 50000 --paredes
@@ -33,6 +34,7 @@ struct Opcoes {
     semente: Option<u64>,
     tipos: u8,
     paredes: bool,
+    dois_d: bool,
 }
 
 const AJUDA: &str = "\
@@ -42,13 +44,14 @@ USO:
   cargo run --release -- [opções]
 
 OPÇÕES:
-  --mundo NOME          universo a abrir ou criar (padrão: terra-primitiva)
+  --mundo NOME          universo a abrir ou criar (padrão: terra-primitiva-3d)
   --pasta-mundos DIR    onde ficam os universos (padrão: ./worlds)
   --porta N             porta HTTP local (padrão: 7878)
 
   Só ao criar um universo novo:
-  --config ARQ.toml     química a usar (padrão: config/terra-primitiva.toml,
-                        embutido no executável)
+  --config ARQ.toml     química a usar (padrão: config/terra-primitiva.toml, 3D,
+                        embutido no executável; a versão 2D é
+                        config/terra-primitiva-2d.toml)
   --semente N           substitui a semente do arquivo de configuração
 
   Modo livre (o Particle Life original, sem química):
@@ -57,14 +60,18 @@ OPÇÕES:
   --semente N           semente (padrão: derivada do relógio)
   --tipos N             número de tipos de partícula (padrão: 6)
   --paredes             bordas com paredes em vez de toroidais
+
+  --2d                  mundo plano, como antes do 3D (química ou modo livre)
 ";
 
 /// Configuração padrão, embutida para `cargo run --release` funcionar de qualquer pasta.
 const TERRA_PRIMITIVA: &str = include_str!("../../../config/terra-primitiva.toml");
+/// A mesma química na versão plana (com `--2d`).
+const TERRA_PRIMITIVA_2D: &str = include_str!("../../../config/terra-primitiva-2d.toml");
 
 fn ler_opcoes() -> Result<Opcoes> {
     let mut o = Opcoes {
-        mundo: "terra-primitiva".into(),
+        mundo: "terra-primitiva-3d".into(),
         pasta_mundos: PathBuf::from("worlds"),
         porta: 7878,
         config: None,
@@ -73,6 +80,7 @@ fn ler_opcoes() -> Result<Opcoes> {
         semente: None,
         tipos: 6,
         paredes: false,
+        dois_d: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -88,6 +96,7 @@ fn ler_opcoes() -> Result<Opcoes> {
             "--semente" => o.semente = Some(valor()?.parse().context("--semente")?),
             "--tipos" => o.tipos = valor()?.parse().context("--tipos")?,
             "--paredes" => o.paredes = true,
+            "--2d" => o.dois_d = true,
             "--config" => o.config = Some(valor()?.into()),
             "--modo-livre" => o.modo_livre = true,
             "-h" | "--help" | "--ajuda" => {
@@ -107,6 +116,7 @@ fn ler_opcoes() -> Result<Opcoes> {
 fn mundo_quimico(o: &Opcoes) -> Result<Mundo> {
     let texto = match &o.config {
         Some(c) => std::fs::read_to_string(c).with_context(|| format!("ler {}", c.display()))?,
+        None if o.dois_d => TERRA_PRIMITIVA_2D.to_string(),
         None => TERRA_PRIMITIVA.to_string(),
     };
     let mut cfg = ConfigQuimica::de_toml(&texto).context("configuração da química")?;
@@ -116,7 +126,8 @@ fn mundo_quimico(o: &Opcoes) -> Result<Mundo> {
     Ok(Mundo::quimico(cfg)?)
 }
 
-/// Cria um mundo livre com densidade de referência (~30 vizinhos por partícula).
+/// Cria um mundo livre com densidade de referência (~30 vizinhos por partícula):
+/// um quadrado em 2D, um cubo em 3D.
 fn mundo_livre(o: &Opcoes) -> Result<Mundo> {
     let semente = o.semente.unwrap_or_else(|| {
         std::time::SystemTime::now()
@@ -125,12 +136,18 @@ fn mundo_livre(o: &Opcoes) -> Result<Mundo> {
             .unwrap_or(1)
     });
     let raio = 40.0f32;
-    let lado = ((o.particulas as f32) * std::f32::consts::PI * raio * raio / 30.0)
-        .sqrt()
-        .max(200.0);
+    let pi = std::f32::consts::PI;
+    let lado = if o.dois_d {
+        ((o.particulas as f32) * pi * raio * raio / 30.0).sqrt()
+    } else {
+        ((o.particulas as f32) * 4.0 / 3.0 * pi * raio * raio * raio / 30.0).cbrt()
+    }
+    .max(200.0)
+    .round();
     let config = ConfigMundo {
-        largura: lado.round(),
-        altura: lado.round(),
+        largura: lado,
+        altura: lado,
+        profundidade: if o.dois_d { 0.0 } else { lado },
         borda: if o.paredes {
             Borda::Paredes
         } else {
@@ -191,13 +208,18 @@ fn main() -> Result<()> {
             mundo_quimico(&o)?
         };
         tracing::info!(
-            "criando universo '{}' em {} ({} partículas, semente {}, {}x{})",
+            "criando universo '{}' em {} ({} partículas, semente {}, {}x{}{})",
             o.mundo,
             pasta.display(),
             m.num_vivas(),
             m.config.semente,
             m.config.largura,
-            m.config.altura
+            m.config.altura,
+            if m.config.profundidade > 0.0 {
+                format!("x{}", m.config.profundidade)
+            } else {
+                String::new()
+            }
         );
         (Universo::criar(&pasta, &o.mundo, &m)?, m)
     };

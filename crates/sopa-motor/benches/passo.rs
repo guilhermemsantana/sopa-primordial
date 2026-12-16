@@ -15,6 +15,7 @@ pub fn mundo_referencia(n: u32) -> Mundo {
     let config = ConfigMundo {
         largura: lado,
         altura: lado,
+        profundidade: 0.0,
         borda: Borda::Toroidal,
         semente: 1234,
     };

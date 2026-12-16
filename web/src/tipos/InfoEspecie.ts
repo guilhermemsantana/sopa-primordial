@@ -4,4 +4,8 @@ export type InfoEspecie = { nome: string, rotulo: string, grupo: number,
 /**
  * Cor RGB.
  */
-cor: [number, number, number], massa: number, carga: number, justificativa: string, };
+cor: [number, number, number], massa: number, carga: number, 
+/**
+ * Raio físico (unidades do mundo): tamanho da esfera no 3D.
+ */
+raio: number, justificativa: string, };

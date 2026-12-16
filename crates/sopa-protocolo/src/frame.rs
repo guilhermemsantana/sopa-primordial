@@ -10,6 +10,9 @@
 //!   u16[n] y quantizado
 //!   u8[n]  tipo
 //!   u8[n]  energia quantizada (para brilho)
+//! profundidade (só com a flag FLAG_3D)
+//!   f32    profundidade do mundo
+//!   u16[n] z quantizado
 //! ligações (só com a flag FLAG_LIGACOES)
 //!   u32    número de ligações m
 //!   u32[2m] pares (a, b) de índices de partículas no frame
@@ -25,6 +28,8 @@ pub const TAM_CABECALHO: usize = 32;
 pub const BYTES_POR_PARTICULA: usize = 6;
 /// O frame traz a lista de ligações covalentes depois do corpo.
 pub const FLAG_LIGACOES: u16 = 1;
+/// O mundo é 3D: o frame traz a coluna z depois do corpo.
+pub const FLAG_3D: u16 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cabecalho {
@@ -41,6 +46,10 @@ pub struct Cabecalho {
 pub struct Colunas<'a> {
     pub x: &'a [f32],
     pub y: &'a [f32],
+    /// Profundidade de cada partícula. Vazio = mundo 2D (sem a seção z).
+    pub z: &'a [f32],
+    /// Profundidade do mundo (só com `z`).
+    pub profundidade: f32,
     pub tipo: &'a [u8],
     pub energia: &'a [f32],
     /// Energia que corresponde ao brilho máximo (255).
@@ -62,11 +71,18 @@ pub fn codificar(cab: Cabecalho, c: &Colunas) -> Vec<u8> {
     let mut out = Vec::with_capacity(TAM_CABECALHO + n * BYTES_POR_PARTICULA);
     out.push(MAGIA);
     out.push(VERSAO_FRAME);
-    let flags = if c.ligacoes.is_empty() {
+    let mut flags = if c.ligacoes.is_empty() {
         cab.flags & !FLAG_LIGACOES
     } else {
         cab.flags | FLAG_LIGACOES
     };
+    let tres_d = !c.z.is_empty();
+    if tres_d {
+        debug_assert_eq!(c.z.len(), n);
+        flags |= FLAG_3D;
+    } else {
+        flags &= !FLAG_3D;
+    }
     out.extend_from_slice(&flags.to_le_bytes());
     out.extend_from_slice(&cab.seq.to_le_bytes());
     out.extend_from_slice(&cab.tick.to_le_bytes());
@@ -92,6 +108,12 @@ pub fn codificar(cab: Cabecalho, c: &Colunas) -> Vec<u8> {
             .iter()
             .map(|&e| ((e * inv).clamp(0.0, 1.0) * 255.0).round() as u8),
     );
+    if tres_d {
+        out.extend_from_slice(&c.profundidade.to_le_bytes());
+        for &z in c.z {
+            out.extend_from_slice(&quantizar(z, c.profundidade).to_le_bytes());
+        }
+    }
     if !c.ligacoes.is_empty() {
         out.extend_from_slice(&(c.ligacoes.len() as u32).to_le_bytes());
         for l in c.ligacoes {
@@ -110,6 +132,9 @@ pub struct FrameDecodificado {
     pub y: Vec<u16>,
     pub tipo: Vec<u8>,
     pub energia: Vec<u8>,
+    /// Vazio em 2D.
+    pub z: Vec<u16>,
+    pub profundidade: f32,
     pub ligacoes: Vec<[u32; 2]>,
 }
 
@@ -152,6 +177,16 @@ pub fn decodificar(b: &[u8]) -> Result<FrameDecodificado, ErroFrame> {
     o += n;
     let energia = b[o..o + n].to_vec();
     o += n;
+    let (mut z, mut profundidade) = (Vec::new(), 0.0);
+    if cabecalho.flags & FLAG_3D != 0 {
+        if b.len() < o + 4 + 2 * n {
+            return Err(ErroFrame::Curto);
+        }
+        profundidade = f32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+        o += 4;
+        z = (0..n).map(|i| u16_em(o + 2 * i)).collect();
+        o += 2 * n;
+    }
     let mut ligacoes = Vec::new();
     if cabecalho.flags & FLAG_LIGACOES != 0 {
         if b.len() < o + 4 {
@@ -172,6 +207,8 @@ pub fn decodificar(b: &[u8]) -> Result<FrameDecodificado, ErroFrame> {
         y,
         tipo,
         energia,
+        z,
+        profundidade,
         ligacoes,
     })
 }
@@ -194,6 +231,8 @@ mod testes {
         let c = Colunas {
             x: &[0.0, 50.0, 100.0],
             y: &[0.0, 25.0, 50.0],
+            z: &[],
+            profundidade: 0.0,
             tipo: &[0, 3, 7],
             energia: &[0.0, 0.5, 2.0],
             energia_max: 1.0,
@@ -224,6 +263,8 @@ mod testes {
         let c = Colunas {
             x: &[1.0, 2.0, 3.0],
             y: &[1.0, 1.0, 1.0],
+            z: &[],
+            profundidade: 0.0,
             tipo: &[0, 0, 0],
             energia: &[1.0, 1.0, 1.0],
             energia_max: 1.0,
@@ -238,5 +279,38 @@ mod testes {
         assert_eq!(f.cabecalho.flags & FLAG_LIGACOES, FLAG_LIGACOES);
         assert_eq!(f.ligacoes, vec![[0, 1], [1, 2]]);
         assert!(decodificar(&bytes[..bytes.len() - 4]).is_err());
+    }
+
+    #[test]
+    fn mundo_3d_traz_z_antes_das_ligacoes() {
+        let cab = Cabecalho {
+            flags: 0,
+            seq: 1,
+            tick: 1,
+            n: 0,
+            epoca: 0,
+            largura: 10.0,
+            altura: 10.0,
+        };
+        let c = Colunas {
+            x: &[1.0, 2.0],
+            y: &[1.0, 1.0],
+            z: &[0.0, 20.0],
+            profundidade: 20.0,
+            tipo: &[0, 0],
+            energia: &[1.0, 1.0],
+            energia_max: 1.0,
+            ligacoes: &[[0, 1]],
+        };
+        let bytes = codificar(cab, &c);
+        assert_eq!(
+            bytes.len(),
+            TAM_CABECALHO + 2 * BYTES_POR_PARTICULA + 4 + 4 + 4 + 8
+        );
+        let f = decodificar(&bytes).unwrap();
+        assert_eq!(f.cabecalho.flags & FLAG_3D, FLAG_3D);
+        assert_eq!(f.profundidade, 20.0);
+        assert_eq!(f.z, vec![0, 65535]);
+        assert_eq!(f.ligacoes, vec![[0, 1]]);
     }
 }

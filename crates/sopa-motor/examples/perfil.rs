@@ -11,6 +11,7 @@ fn main() {
     let config = ConfigMundo {
         largura: lado,
         altura: lado,
+        profundidade: 0.0,
         borda: Borda::Toroidal,
         semente: 1234,
     };

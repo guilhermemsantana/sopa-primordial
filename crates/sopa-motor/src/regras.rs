@@ -30,6 +30,10 @@ impl Borda {
     pub fn envolve_y(self) -> bool {
         matches!(self, Borda::Toroidal)
     }
+    /// O eixo z (profundidade, só em 3D) dá a volta?
+    pub fn envolve_z(self) -> bool {
+        matches!(self, Borda::Toroidal)
+    }
 }
 
 /// Interação que uma partícula do tipo `a` sente por causa de uma do tipo `b`.

@@ -1,6 +1,6 @@
 //! # sopa-motor
 //!
-//! Motor de simulação de vida artificial 2D da Sopa Primordial.
+//! Motor de simulação de vida artificial da Sopa Primordial, em 2D ou 3D.
 //!
 //! O motor não sabe que existe servidor, rede ou disco: recebe estado + regras +
 //! eventos e produz o próximo estado. Isso permite rodar em modo headless
@@ -14,8 +14,10 @@
 //!
 //! ## Onde a dimensão aparece
 //!
-//! A dimensão (2D) está isolada em [`geometria`], [`grid`] e no tratamento de
-//! bordas, para que um modo 3D futuro mexa só nesses pontos.
+//! O mundo é 3D quando `profundidade > 0`. Com profundidade 0 ele é 2D e dá
+//! exatamente os mesmos bits de antes do 3D existir (universos antigos
+//! continuam verificáveis). A terceira coordenada está em [`geometria`],
+//! [`grid`], na integração de [`passo`] e no ambiente da química.
 
 pub mod geometria;
 pub mod grid;
@@ -34,5 +36,7 @@ pub use regras::{Borda, Fisica, Interacao, Regras};
 /// produzir resultados diferentes de ponto flutuante; essa string permite avisar.
 pub const VERSAO_MOTOR: &str = env!("CARGO_PKG_VERSION");
 
-/// Dimensão espacial da simulação (gravada nos snapshots).
-pub const DIMENSAO: u8 = 2;
+/// Dimensão espacial de um mundo com essa profundidade.
+pub fn dimensao(profundidade: f32) -> u8 {
+    if profundidade > 0.0 { 3 } else { 2 }
+}

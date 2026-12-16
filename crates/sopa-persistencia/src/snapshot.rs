@@ -14,15 +14,15 @@
 //!     5 = estado da química (JSON: configuração, balanço de massa, contagens)  [v2]
 //!     6 = campo de energia da química: n u32, f32[n]                          [v2]
 //!     7 = ligações covalentes: n u32, [u32; 2][n] (u32::MAX = vaga livre)     [v3]
+//!     8 = profundidade (mundos 3D): n u32, z f32[n], vz f32[n]                [v4]
 //! )
 //! ```
 //!
 //! Versão 2: acrescenta as seções 5 e 6 (mundos químicos). Um snapshot v1 é
 //! lido como antes (modo livre), então não há migração a fazer.
 //! Versão 3: acrescenta a seção 7 (ligações). Sem ela, não há ligações.
-//!
-//! ```text
-//! ```
+//! Versão 4: acrescenta a seção 8 (z e vz) e a dimensão 3 no cabeçalho. Sem a
+//! seção, o mundo é 2D e z = 0.
 //!
 //! Seções desconhecidas são ignoradas na leitura, então versões futuras podem
 //! acrescentar seções sem quebrar leitores antigos. Migrações entre versões do
@@ -41,6 +41,7 @@ const SECAO_PARTICULAS: u16 = 4;
 const SECAO_QUIMICA: u16 = 5;
 const SECAO_ENERGIA: u16 = 6;
 const SECAO_LIGACOES: u16 = 7;
+const SECAO_PROFUNDIDADE: u16 = 8;
 /// Nível de compressão zstd (rápido; snapshots acontecem com a simulação rodando).
 const NIVEL_ZSTD: i32 = 3;
 
@@ -66,14 +67,15 @@ pub fn codificar(m: &Mundo) -> Resultado<(Vec<u8>, [u8; 32])> {
     let mut bruto = Vec::with_capacity(64 + m.p.len() * 37);
     bruto.extend_from_slice(MAGIA);
     bruto.extend_from_slice(&VERSAO_FORMATO.to_le_bytes());
-    bruto.push(sopa_motor::DIMENSAO);
+    let tres_d = m.config.profundidade > 0.0;
+    bruto.push(sopa_motor::dimensao(m.config.profundidade));
     bruto.push(0);
     let vm = sopa_motor::VERSAO_MOTOR.as_bytes();
     bruto.extend_from_slice(&(vm.len() as u16).to_le_bytes());
     bruto.extend_from_slice(vm);
     bruto.extend_from_slice(&m.tick.to_le_bytes());
     bruto.extend_from_slice(&hash);
-    let secoes: u16 = if m.quimica.is_some() { 7 } else { 4 };
+    let secoes: u16 = if m.quimica.is_some() { 7 } else { 4 } + u16::from(tres_d);
     bruto.extend_from_slice(&secoes.to_le_bytes());
 
     secao(&mut bruto, SECAO_CONFIG, &serde_json::to_vec(&m.config)?);
@@ -97,6 +99,15 @@ pub fn codificar(m: &Mundo) -> Resultado<(Vec<u8>, [u8; 32])> {
         .iter()
         .for_each(|v| part.extend_from_slice(&v.to_le_bytes()));
     secao(&mut bruto, SECAO_PARTICULAS, &part);
+    if tres_d {
+        let mut prof = Vec::with_capacity(4 + p.len() * 8);
+        prof.extend_from_slice(&(p.len() as u32).to_le_bytes());
+        for col in [&p.z, &p.vz] {
+            col.iter()
+                .for_each(|v| prof.extend_from_slice(&v.to_le_bytes()));
+        }
+        secao(&mut bruto, SECAO_PROFUNDIDADE, &prof);
+    }
 
     if let Some(q) = &m.quimica {
         secao(&mut bruto, SECAO_QUIMICA, &serde_json::to_vec(&q.estado)?);
@@ -194,7 +205,7 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
     let bruto = zstd::decode_all(comprimido)?;
     let mut l = Leitor { b: &bruto, o: 0 };
     let cab = ler_cabecalho(&mut l)?;
-    if cab.dimensao != sopa_motor::DIMENSAO {
+    if !(cab.dimensao == 2 || cab.dimensao == 3) {
         return Err(Erro::Snapshot(format!(
             "snapshot de dimensão {} não suportada",
             cab.dimensao
@@ -203,6 +214,7 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
     let num_secoes = l.u16()?;
     let (mut config, mut regras, mut contadores, mut particulas) = (None, None, None, None);
     let (mut quimica, mut energia, mut ligacoes) = (None, None, None);
+    let mut profundidade: Option<(Vec<f32>, Vec<f32>)> = None;
     for _ in 0..num_secoes {
         let tipo = l.u16()?;
         let tam = l.u64()? as usize;
@@ -231,8 +243,10 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
                     tipo,
                     x,
                     y,
+                    z: vec![0.0; n],
                     vx,
                     vy,
+                    vz: vec![0.0; n],
                     massa,
                     energia,
                     idade,
@@ -250,11 +264,20 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
                 let v = s.vec_u32(2 * n)?;
                 ligacoes = Some(v.chunks_exact(2).map(|c| [c[0], c[1]]).collect::<Vec<_>>());
             }
+            SECAO_PROFUNDIDADE => {
+                let mut s = Leitor { b: dados, o: 0 };
+                let n = s.u32()? as usize;
+                profundidade = Some((s.vec_f32(n)?, s.vec_f32(n)?));
+            }
             _ => {} // seção de versão futura: ignorada
         }
     }
     let falta = |s: &str| Erro::Snapshot(format!("seção ausente: {s}"));
-    let p = particulas.ok_or_else(|| falta("partículas"))?;
+    let mut p = particulas.ok_or_else(|| falta("partículas"))?;
+    if let Some((z, vz)) = profundidade {
+        p.z = z;
+        p.vz = vz;
+    }
     if !p.consistente() {
         return Err(Erro::Snapshot(
             "colunas de partículas inconsistentes".into(),
@@ -300,9 +323,14 @@ mod testes {
     use sopa_motor::Borda;
 
     fn mundo() -> Mundo {
+        mundo_com(0.0)
+    }
+
+    fn mundo_com(profundidade: f32) -> Mundo {
         let config = ConfigMundo {
             largura: 500.0,
             altura: 400.0,
+            profundidade,
             borda: Borda::Toroidal,
             semente: 11,
         };
@@ -330,7 +358,7 @@ mod testes {
     #[test]
     fn mundo_quimico_salva_e_continua_igual() {
         let cfg = sopa_motor::ConfigQuimica::de_toml(include_str!(
-            "../../../config/terra-primitiva.toml"
+            "../../../config/terra-primitiva-2d.toml"
         ))
         .unwrap();
         let mut direto = Mundo::quimico(cfg).unwrap();
@@ -347,6 +375,20 @@ mod testes {
         );
         assert_eq!(lig, &direto.quimica.as_ref().unwrap().lig);
         for _ in 0..300 {
+            direto.passo();
+            restaurado.passo();
+        }
+        assert_eq!(direto.hash(), restaurado.hash());
+    }
+
+    #[test]
+    fn mundo_3d_salva_e_continua_igual() {
+        let mut direto = mundo_com(300.0);
+        let (bytes, _) = codificar(&direto).unwrap();
+        let (cab, mut restaurado) = decodificar(&bytes).unwrap();
+        assert_eq!(cab.dimensao, 3);
+        assert_eq!(restaurado.p.z, direto.p.z);
+        for _ in 0..100 {
             direto.passo();
             restaurado.passo();
         }

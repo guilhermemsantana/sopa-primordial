@@ -19,7 +19,7 @@ pub mod snapshot;
 pub mod universo;
 
 /// Versão do formato em disco (pasta, banco e snapshots).
-pub const VERSAO_FORMATO: u16 = 3;
+pub const VERSAO_FORMATO: u16 = 4;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Erro {
