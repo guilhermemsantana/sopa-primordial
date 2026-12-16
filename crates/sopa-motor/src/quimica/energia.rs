@@ -16,6 +16,13 @@ pub struct Raio {
     pub tick: u64,
     pub x: f32,
     pub y: f32,
+    /// Profundidade do clarão (só em 3D).
+    #[serde(default, skip_serializing_if = "zero")]
+    pub z: f32,
+}
+
+fn zero(v: &f32) -> bool {
+    *v == 0.0
 }
 
 pub fn atualizar(
@@ -51,30 +58,42 @@ pub fn atualizar(
         };
         let x = rng::uniforme(rng::contador(semente, tick, 1, rng::canal::RAIO)) * largura;
         let y = rng::uniforme(rng::contador(semente, tick, 2, rng::canal::RAIO)) * topo;
+        let z = if amb.tres_d {
+            rng::uniforme(rng::contador(semente, tick, 3, rng::canal::RAIO)) * amb.profundidade
+        } else {
+            0.0
+        };
         let alcance2 = cfg.raio_alcance * cfg.raio_alcance;
         let mut atingidas: Vec<usize> = Vec::new();
-        for cy in 0..amb.linhas {
-            for cx in 0..amb.colunas {
-                let px = (cx as f32 + 0.5) * amb.tam_x;
-                let py = (cy as f32 + 0.5) * amb.tam_y;
-                let dx = {
-                    let d = (px - x).abs();
-                    if amb.envolve_x { d.min(largura - d) } else { d }
-                };
-                let dy = py - y;
-                if dx * dx + dy * dy <= alcance2 {
-                    atingidas.push((cy * amb.colunas + cx) as usize);
+        for cz in 0..amb.camadas {
+            let dz = if amb.tres_d {
+                (cz as f32 + 0.5) * amb.tam_z - z
+            } else {
+                0.0
+            };
+            for cy in 0..amb.linhas {
+                for cx in 0..amb.colunas {
+                    let px = (cx as f32 + 0.5) * amb.tam_x;
+                    let py = (cy as f32 + 0.5) * amb.tam_y;
+                    let dx = {
+                        let d = (px - x).abs();
+                        if amb.envolve_x { d.min(largura - d) } else { d }
+                    };
+                    let dy = py - y;
+                    if dx * dx + dy * dy + dz * dz <= alcance2 {
+                        atingidas.push(((cz * amb.linhas + cy) * amb.colunas + cx) as usize);
+                    }
                 }
             }
         }
         if atingidas.is_empty() {
-            atingidas.push(amb.celula(x, y));
+            atingidas.push(amb.celula(x, y, z));
         }
         let parte = cfg.raio_energia / atingidas.len() as f32;
         for c in atingidas {
             e[c] += parte;
         }
-        raio = Some(Raio { tick, x, y });
+        raio = Some(Raio { tick, x, y, z });
     }
 
     // Difusão explícita: y tem paredes; x dá a volta só no modo uniforme.
@@ -82,24 +101,43 @@ pub fn atualizar(
     if cfg.difusao > 0.0 {
         temp.clear();
         temp.extend_from_slice(e);
-        let (cols, lins) = (amb.colunas as usize, amb.linhas as usize);
-        for cy in 0..lins {
-            for cx in 0..cols {
-                let c = cy * cols + cx;
-                let mut fluxo = 0.0;
-                if cx > 0 || amb.envolve_x {
-                    fluxo += temp[cy * cols + (cx + cols - 1) % cols] - temp[c];
+        let (cols, lins, cams) = (
+            amb.colunas as usize,
+            amb.linhas as usize,
+            amb.camadas as usize,
+        );
+        let plano = cols * lins;
+        for cz in 0..cams {
+            for cy in 0..lins {
+                for cx in 0..cols {
+                    let linha = cz * plano + cy * cols;
+                    let c = linha + cx;
+                    let mut fluxo = 0.0;
+                    if cx > 0 || amb.envolve_x {
+                        fluxo += temp[linha + (cx + cols - 1) % cols] - temp[c];
+                    }
+                    if cx + 1 < cols || amb.envolve_x {
+                        fluxo += temp[linha + (cx + 1) % cols] - temp[c];
+                    }
+                    if cy > 0 {
+                        fluxo += temp[c - cols] - temp[c];
+                    }
+                    if cy + 1 < lins {
+                        fluxo += temp[c + cols] - temp[c];
+                    }
+                    // Profundidade: na costa, paredes na frente e atrás; no
+                    // modo uniforme dá a volta, como x.
+                    if cams > 1 {
+                        if cz > 0 || amb.envolve_x {
+                            fluxo +=
+                                temp[(cz + cams - 1) % cams * plano + c - cz * plano] - temp[c];
+                        }
+                        if cz + 1 < cams || amb.envolve_x {
+                            fluxo += temp[(cz + 1) % cams * plano + c - cz * plano] - temp[c];
+                        }
+                    }
+                    e[c] = temp[c] + cfg.difusao * fluxo;
                 }
-                if cx + 1 < cols || amb.envolve_x {
-                    fluxo += temp[cy * cols + (cx + 1) % cols] - temp[c];
-                }
-                if cy > 0 {
-                    fluxo += temp[c - cols] - temp[c];
-                }
-                if cy + 1 < lins {
-                    fluxo += temp[c + cols] - temp[c];
-                }
-                e[c] = temp[c] + cfg.difusao * fluxo;
             }
         }
     }

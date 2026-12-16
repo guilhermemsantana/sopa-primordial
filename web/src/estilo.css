@@ -102,3 +102,17 @@ summary { cursor: pointer; color: var(--fraco); }
 .especies .fraco { margin-left: auto; font-variant-numeric: tabular-nums; }
 ol.reacoes { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 3px; }
 ol.reacoes li { display: flex; justify-content: space-between; gap: 8px; }
+
+/* Cartão da molécula selecionada (3D) */
+.cartao-molecula {
+  position: absolute; bottom: 52px; right: 12px; width: 250px;
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 12px; border: 1px solid var(--borda); border-radius: 12px;
+  background: var(--painel); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+}
+.cartao-molecula .titulo { display: flex; align-items: center; gap: 8px; }
+.cartao-molecula .titulo i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+.cartao-molecula .titulo strong { margin-right: auto; font-size: 14px; }
+.cartao-molecula .fechar { padding: 0 8px; line-height: 20px; }
+.cartao-molecula p { margin: 0; font-size: 12px; line-height: 1.4; }
+.dica { right: 280px; }

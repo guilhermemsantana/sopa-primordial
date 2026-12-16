@@ -1,4 +1,14 @@
-# Terra primitiva: química prebiótica numa fatia vertical de costa.
+# Terra primitiva: química prebiótica num aquário 3D de costa.
+#
+# O mundo é um bloco de 480 x 300 x 480 (largura x altura x profundidade).
+# A densidade de moléculas é parecida com a da versão 2D
+# (config/terra-primitiva-2d.toml): o bloco é menor em unidades, mas tem umas
+# três vezes mais moléculas. Quantidades e taxas de injeção foram escaladas a
+# partir da versão 2D. Em volume, moléculas raras se encontram bem menos que
+# num plano (um passeio aleatório em 3D raramente volta ao mesmo lugar), então
+# o 3D tem três ajustes, cada um explicado onde aparece: [fisica] encontros,
+# praia mais larga e funda com nucleotídeos presos à superfície da argila
+# ([ambiente] argila_superficie), e a formose um pouco mais rápida.
 #
 # Este arquivo define tudo o que a simulação da fase 1 usa: espécies,
 # reações, ambiente, energia e composição inicial. Cada valor tem uma
@@ -12,12 +22,14 @@
 nome = "Terra primitiva"
 
 [mundo]
-largura = 1600.0
-altura = 1000.0
+largura = 480.0
+altura = 300.0
+# Eixo z: o mundo é 3D.
+profundidade = 480.0
 # Semente de toda a aleatoriedade. A opção --semente do servidor substitui.
 semente = 1953
 # Teto de partículas: fontes e vulcões param de injetar ao atingi-lo.
-max_particulas = 40000
+max_particulas = 120000
 
 [fisica]
 dt = 0.02
@@ -31,6 +43,11 @@ temperatura_referencia = 298.0
 # Massa com inércia 1. Inércia = sqrt(massa / referência): moléculas pesadas
 # andam mais devagar, na proporção da equipartição.
 massa_referencia = 30.0
+# Em 3D, com a mesma distância média entre moléculas, cada uma encosta em
+# ~2,5x menos vizinhas por tick que em 2D (conta: vizinhas dentro do raio de
+# contato, num disco em 2D e numa esfera em 3D). Este fator multiplica toda
+# reação de par e a formação de ligações, para a química andar no mesmo ritmo.
+encontros = 2.5
 
 [forcas]
 # Alcance das forças: 3x a soma dos raios. O núcleo repulsivo fica na soma
@@ -49,23 +66,33 @@ chuva = 25.0
 
 [ambiente]
 modo = "costa"
-# Células de 25 unidades para o mapa de zonas e o campo de energia.
-celula = 25.0
+# Células de 20 unidades para o mapa de zonas e o campo de energia
+# (cada uma com ~3 moléculas, como na versão 2D).
+celula = 20.0
 # Superfície da água: acima é atmosfera.
-superficie = 150.0
-# Praia à esquerda: poças rasas e, embaixo delas, sedimento de argila.
-praia_largura = 400.0
-poca_profundidade = 75.0
-argila_espessura = 100.0
-# Duas fontes hidrotermais no fundo do oceano.
-fontes_x = [900.0, 1350.0]
-fonte_largura = 100.0
-fonte_altura = 100.0
+superficie = 54.0
+# Praia à esquerda (x < praia_largura, em toda a profundidade): poças rasas e,
+# embaixo delas, sedimento de argila. Mais larga e funda, em proporção, que na
+# versão 2D: as poças precisam de volume para guardar o que produzem.
+praia_largura = 200.0
+poca_profundidade = 60.0
+argila_espessura = 45.0
+# O que a argila adsorve (nucleotídeos e nucleosídeos, ver zonas.argila) assenta
+# no fundo das poças e fica preso à superfície do mineral, andando sobre ela
+# como num plano. É o que a montmorilonita faz (Ferris): concentra nucleotídeos
+# numa superfície, onde eles se encontram e se ligam. Sem isso, diluídos em
+# volume, quase nunca se encontram. Força da mola até esse plano.
+argila_superficie = 3.0
+# Duas fontes hidrotermais no fundo do oceano: chaminés em (x, z).
+fontes_x = [270.0, 400.0]
+fontes_z = [170.0, 330.0]
+fonte_largura = 40.0
+fonte_altura = 40.0
 # Poças secam e molham num ciclo de ~1 minuto real a 1x (maré/evaporação).
 poca_periodo = 1800
 poca_agua_min = 0.15
-# O UV cai a 1/e a cada 60 unidades de água.
-uv_escala_profundidade = 60.0
+# O UV cai a 1/e a cada 18 unidades de água.
+uv_escala_profundidade = 18.0
 
 # Propriedades por zona: atividade da água (0 seco a 1 livre), temperatura (K)
 # e UV na superfície da zona (0 a 1). Sem camada de ozônio, o UV era intenso.
@@ -103,10 +130,11 @@ temperatura = 370.0
 uv = 0.0
 
 [energia]
-# Uma tempestade com raios a cada ~3 s reais (a 1x).
-raio_probabilidade = 0.01
+# Tempestades: a atmosfera 3D tem ~4x mais células que a 2D, então caem ~4x
+# mais raios, cada um com a mesma energia por célula atingida.
+raio_probabilidade = 0.04
 raio_energia = 20000.0
-raio_alcance = 60.0
+raio_alcance = 30.0
 # O UV deixa pouca energia livre: só paga reações baratas (fosforilação).
 uv_energia = 0.05
 # Fontes: gradiente químico e térmico contínuo.
@@ -1061,10 +1089,10 @@ reagentes = ["formaldeido", "formaldeido"]
 produtos = ["glicolaldeido"]
 energia_ativacao = 60.0
 delta_energia = 0.0
-probabilidade = 0.005
+probabilidade = 0.02
 catalisadores = { Mg = 5.0, glicolaldeido = 20.0 }
 zonas = { oceano = 0.3, atmosfera = 0.0 }
-justificativa = "Primeiro passo, muito lento sozinho; o glicolaldeído presente acelera (autocatálise) e o Mg²⁺ faz o papel do Ca(OH)2 da bancada. Mais lento no oceano diluído."
+justificativa = "Primeiro passo, muito lento sozinho; o glicolaldeído presente acelera (autocatálise) e o Mg²⁺ faz o papel do Ca(OH)2 da bancada. Mais lento no oceano diluído. Em 3D, taxa 4x a da versão 2D: o glicolaldeído que catalisa a reação fica mais diluído no volume."
 
 [[reacao]]
 nome = "formose_triose"
@@ -1083,10 +1111,10 @@ reagentes = ["gliceraldeido", "glicolaldeido"]
 produtos = ["ribose"]
 energia_ativacao = 50.0
 delta_energia = 0.0
-probabilidade = 0.1
+probabilidade = 0.3
 catalisadores = { Mg = 5.0 }
 zonas = { atmosfera = 0.0 }
-justificativa = "Aldol de C3 + C2 dá pentoses; a ribose é uma delas (aqui representa todas). Tempo comprimido (etapa 2): taxa 3x maior para a ribose não faltar."
+justificativa = "Aldol de C3 + C2 dá pentoses; a ribose é uma delas (aqui representa todas). Tempo comprimido (etapa 2): taxa 3x maior para a ribose não faltar. Em 3D, 3x a da versão 2D, pelo mesmo motivo (dois açúcares raros precisam se encontrar)."
 
 [[reacao]]
 nome = "decomposicao_ribose"
@@ -1614,55 +1642,55 @@ justificativa = "Ácido decanoico: curto o bastante para se formar por síntese 
 [[injecao]]
 especie = "CH4"
 zona = "atmosfera"
-taxa = 0.08
+taxa = 0.24
 justificativa = "Vulcanismo e serpentinização repõem metano."
 
 [[injecao]]
 especie = "NH3"
 zona = "atmosfera"
-taxa = 0.04
+taxa = 0.12
 justificativa = "Vulcões repõem amônia, que o UV destrói."
 
 [[injecao]]
 especie = "CO2"
 zona = "atmosfera"
-taxa = 0.02
+taxa = 0.06
 justificativa = "Vulcões emitem CO2."
 
 [[injecao]]
 especie = "H2"
 zona = "fonte"
-taxa = 0.05
+taxa = 0.15
 justificativa = "Serpentinização nas fontes alcalinas libera H2 continuamente."
 
 [[injecao]]
 especie = "CO2"
 zona = "fonte"
-taxa = 0.02
+taxa = 0.06
 justificativa = "CO2 dissolvido chega às fontes pela água do mar."
 
 [[injecao]]
 especie = "Fe"
 zona = "fonte"
-taxa = 0.01
+taxa = 0.03
 justificativa = "Fontes liberam ferro ferroso."
 
 [[injecao]]
 especie = "fosfato"
 zona = "poca"
-taxa = 0.005
+taxa = 0.015
 justificativa = "Schreibersita de meteoritos libera fosfato reativo nas poças (Pasek)."
 
 [[injecao]]
 especie = "acido_graxo"
 zona = "fonte"
-taxa = 0.01
+taxa = 0.03
 justificativa = "Síntese do tipo Fischer–Tropsch: CO e H2 sobre minerais de ferro e níquel nas fontes formam ácidos graxos (McCollom, Ritter e Simoneit 1999). É uma cadeia longa de passos; entra aqui como fonte."
 
 [[injecao]]
 especie = "acido_graxo"
 zona = "poca"
-taxa = 0.002
+taxa = 0.006
 justificativa = "Meteoritos carbonáceos (como Murchison) trazem ácidos monocarboxílicos que formam vesículas (Deamer 1985)."
 
 [[sumidouro]]
@@ -1685,7 +1713,7 @@ justificativa = "Perto das fontes, os ácidos graxos também se precipitam com o
 
 [[escape]]
 especie = "H2"
-faixa_topo = 15.0
+faixa_topo = 6.0
 probabilidade = 0.002
 justificativa = "H2 é leve demais para a gravidade segurar: escapa para o espaço."
 
@@ -1695,70 +1723,70 @@ justificativa = "H2 é leve demais para a gravidade segurar: escapa para o espa�
 
 [[inicial]]
 especie = "CH4"
-quantidade = 1500
+quantidade = 4500
 zona = "atmosfera"
 
 [[inicial]]
 especie = "NH3"
-quantidade = 800
+quantidade = 2400
 zona = "atmosfera"
 
 [[inicial]]
 especie = "CO2"
-quantidade = 800
+quantidade = 2400
 zona = "atmosfera"
 
 [[inicial]]
 especie = "H2"
-quantidade = 1000
+quantidade = 3000
 zona = "atmosfera"
 
 [[inicial]]
 especie = "NH3"
-quantidade = 1500
+quantidade = 4500
 zona = "oceano"
 
 [[inicial]]
 especie = "CO2"
+quantidade = 4500
+zona = "oceano"
+
+[[inicial]]
+especie = "fosfato"
 quantidade = 1500
 zona = "oceano"
 
 [[inicial]]
-especie = "fosfato"
-quantidade = 500
-zona = "oceano"
-
-[[inicial]]
 especie = "Mg"
-quantidade = 500
+quantidade = 1500
 zona = "oceano"
 
 [[inicial]]
 especie = "Fe"
-quantidade = 300
+quantidade = 900
 zona = "oceano"
 
 [[inicial]]
 especie = "Zn"
-quantidade = 100
+quantidade = 300
 zona = "oceano"
 
 [[inicial]]
 especie = "fosfato"
-quantidade = 150
+quantidade = 450
 zona = "poca"
 
 [[inicial]]
 especie = "Mg"
-quantidade = 100
+quantidade = 300
 zona = "poca"
 
 [[inicial]]
 especie = "NH3"
-quantidade = 150
+quantidade = 450
 zona = "poca"
 
 [[inicial]]
 especie = "Fe"
-quantidade = 200
+quantidade = 600
 zona = "fonte"

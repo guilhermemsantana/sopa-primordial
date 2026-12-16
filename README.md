@@ -1,6 +1,6 @@
 # Sopa Primordial
 
-Laboratório de vida artificial 2D com cara de jogo. A simulação parte da química
+Laboratório de vida artificial em 3D com cara de jogo. A simulação parte da química
 da Terra primitiva (a sopa de Oparin e Haldane) e, fase a fase, deve chegar ao
 mundo de RNA, às protocélulas e a um ecossistema.
 
@@ -43,6 +43,11 @@ No primeiro uso, o comando compila a interface (via `npm`) e cria o universo
 `worlds/terra-primitiva` a partir de `config/terra-primitiva.toml` (embutido no
 executável). Nas próximas vezes ele retoma esse universo.
 
+O mundo é um bloco 3D de 480 x 300 x 480 unidades. A versão 2D anterior continua
+disponível: `--2d` cria um universo novo a partir de
+`config/terra-primitiva-2d.toml` (ou do modo livre em 2D), e universos 2D que já
+existem abrem normalmente.
+
 Para parar, `Ctrl+C` no terminal: a simulação termina o tick atual, grava um
 snapshot e fecha a cadeia de eventos.
 
@@ -52,6 +57,7 @@ snapshot e fecha a cadeia de eventos.
 cargo run --release -- --mundo outro                       # outra Terra primitiva
 cargo run --release -- --mundo seca --config config/minha.toml --semente 42
 cargo run --release -- --mundo livre --modo-livre --particulas 50000 --paredes
+cargo run --release -- --mundo plano --2d                  # a costa em 2D, como antes
 cargo run --release -- --ajuda
 ```
 
@@ -66,18 +72,25 @@ universo novo; depois disso tudo vem do disco. O arquivo de configuração intei
 | Rodar / pausar | botão ou **espaço** |
 | Avançar um tick | **Passo** ou tecla **.** |
 | Velocidade | 1x (30 ticks/s), 10x, Máx |
-| Mover | arrastar |
-| Zoom | roda do mouse ou pinça no trackpad |
-| Enquadrar o mundo | **Enquadrar**, tecla **f** ou duplo clique |
-| Snapshot agora | **Salvar snapshot** ou tecla **s** |
+| Girar em volta | arrastar com o botão esquerdo (ou um dedo) |
+| Deslizar a câmera | arrastar com o botão direito, o do meio ou com **Shift** |
+| Aproximar e afastar | roda do mouse ou pinça no trackpad (vai em direção ao cursor) |
+| Voar | **W A S D** ou setas; **Q** desce e **E** sobe; **Shift** acelera |
+| Ver uma molécula | clique nela: o cartão mostra espécie, grupo, massa, zona e coordenadas |
+| Ir até a molécula e seguir | duplo clique nela, tecla **c** ou **Ir até ela e seguir** no cartão |
+| Soltar a seleção | **Esc** ou o **x** do cartão |
+| Enquadrar o mundo | **Enquadrar**, tecla **f** ou duplo clique no vazio |
+| Snapshot agora | **Salvar snapshot** ou tecla **p** |
 | Intervir (química) | escolha a espécie e a quantidade em **Intervenção**, clique em **Injetar** e depois no mundo |
 
 ## A química da fase 1
 
-O mundo é uma fatia vertical de costa, desenhada uma vez só e cercada de paredes
-nos quatro lados (a praia fica à esquerda e o mar aberto termina na direita). De cima para baixo:
+O mundo é um bloco de costa cercado de paredes nos seis lados: a praia ocupa a
+faixa da esquerda em toda a profundidade e o mar aberto vai até a direita. A
+superfície da água é uma lâmina translúcida com ondas; as fontes hidrotermais
+são chaminés de rocha no fundo, com colunas de calor. De cima para baixo:
 
-| Zona | Cor de fundo | O que acontece |
+| Zona | Cor | O que acontece |
 | --- | --- | --- |
 | Atmosfera | cinza escuro | CH4, NH3, CO2 e H2; raios (clarão branco) fazem HCN, formaldeído, acetaldeído, acetileno e cianamida; o UV destrói NH3; o H2 escapa pelo topo |
 | Poças (praia, à esquerda) | verde-azulado | secam e molham num ciclo; na secagem, condensações (nucleosídeos, nucleotídeos, citosina, guanina) ficam muito mais prováveis |
@@ -85,7 +98,8 @@ nos quatro lados (a praia fica à esquerda e o mar aberto termina na direita). D
 | Oceano | azul escuro | água livre: Strecker (aminoácidos), formose (açúcares); a hidrólise desfaz nucleosídeos e nucleotídeos |
 | Fontes hidrotermais (fundo) | avermelhado | quentes, com H2 e Fe: reduzem CO2 a CO e formaldeído; o calor destrói aminoácidos e ribose |
 
-Cada partícula é uma molécula. As cores seguem o grupo: precursores e íons em
+Cada partícula é uma molécula, desenhada como uma esfera iluminada; a névoa
+deixa as distantes mais apagadas, para dar profundidade. As cores seguem o grupo: precursores e íons em
 tons apagados; aminoácidos laranja, açúcares amarelos, bases ciano, nucleosídeos
 verdes, nucleotídeos rosa, intermediários roxos. Moléculas maiores são desenhadas maiores.
 
@@ -248,6 +262,10 @@ config/                configurações da química (terra-primitiva.toml)
 web/                   interface TypeScript + Vite + Preact + WebGL2
 worlds/                seus universos (fora do git)
 ```
+
+`config/terra-primitiva-2d.toml` é a mesma química na fatia 2D. Em 3D, com a
+mesma distância média entre moléculas, cada uma encosta em menos vizinhas por
+tick; `[fisica] encontros` compensa isso multiplicando as reações de par.
 
 Os tipos em `web/src/tipos/` são gerados a partir do Rust; para atualizá-los
 depois de mudar `sopa-protocolo` ou as regras, rode `cargo test -p sopa-protocolo`.

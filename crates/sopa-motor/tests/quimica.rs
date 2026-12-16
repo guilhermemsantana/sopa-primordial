@@ -1,4 +1,4 @@
-//! Testes das regras de reação, usando o conjunto real de `config/terra-primitiva.toml`.
+//! Testes das regras de reação, usando o conjunto real de `config/terra-primitiva-2d.toml` (2D).
 //!
 //! Os testes de bancada trocam o ambiente por uma zona uniforme (água,
 //! temperatura e energia fixas) e escolhem a composição inicial.
@@ -7,10 +7,10 @@ use sopa_motor::quimica::config::{Inicial, ModoAmbiente, Zona};
 use sopa_motor::quimica::metricas;
 use sopa_motor::{ConfigQuimica, Evento, Mundo};
 
-const TERRA: &str = include_str!("../../../config/terra-primitiva.toml");
+const TERRA: &str = include_str!("../../../config/terra-primitiva-2d.toml");
 
 fn terra() -> ConfigQuimica {
-    ConfigQuimica::de_toml(TERRA).expect("terra-primitiva.toml válido")
+    ConfigQuimica::de_toml(TERRA).expect("terra-primitiva-2d.toml válido")
 }
 
 /// Bancada: ambiente uniforme, sem fontes, com a composição dada.
@@ -238,6 +238,7 @@ fn quimica_e_deterministica_com_qualquer_numero_de_threads() {
                             quantidade: 200,
                             x: 200.0,
                             y: 180.0,
+                            z: 0.0,
                             raio: 40.0,
                         })
                         .unwrap();

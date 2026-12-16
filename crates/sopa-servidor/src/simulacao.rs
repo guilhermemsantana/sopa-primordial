@@ -198,6 +198,12 @@ impl Sim {
             &frame::Colunas {
                 x: &m.p.x,
                 y: &m.p.y,
+                z: if m.config.profundidade > 0.0 {
+                    &m.p.z
+                } else {
+                    &[]
+                },
+                profundidade: m.config.profundidade,
                 tipo: &m.p.tipo,
                 energia: &m.p.energia,
                 // Na química toda molécula tem energia 1: brilho máximo.

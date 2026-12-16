@@ -151,6 +151,11 @@ impl Tabelas {
         let nc = amb.num_celulas();
         let t_ref = cfg.fisica.temperatura_referencia;
         let compilar = |t: Taxa, a: u8, b: Option<u8>, produtos: Vec<u8>, massa_implicita: f64| {
+            let encontros = if b.is_some() {
+                cfg.fisica.encontros
+            } else {
+                1.0
+            };
             let estatica = (0..nc)
                 .map(|c| {
                     let temp = amb.temperatura[c];
@@ -165,7 +170,7 @@ impl Tabelas {
                     } else {
                         1.0
                     };
-                    t.probabilidade * arrhenius * fz * uv * agua
+                    t.probabilidade * arrhenius * fz * uv * agua * encontros
                 })
                 .collect();
             Reacao {
@@ -323,7 +328,8 @@ impl Tabelas {
     }
 
     /// Conta as catalisadoras por célula.
-    pub fn contar_catalisadores(&mut self, amb: &Ambiente, tipo: &[u8], x: &[f32], y: &[f32]) {
+    pub fn contar_catalisadores(&mut self, amb: &Ambiente, tipo: &[u8], pos: [&[f32]; 3]) {
+        let [x, y, z] = pos;
         self.contagem_cat.fill(0);
         if self.catalisadoras.is_empty() {
             return;
@@ -336,7 +342,7 @@ impl Tabelas {
             }
             let k = self.indice_cat[t as usize];
             if k != u8::MAX {
-                let c = amb.celula(x[i], y[i]);
+                let c = amb.celula(x[i], y[i], z[i]);
                 let v = &mut self.contagem_cat[k as usize * nc + c];
                 *v = v.saturating_add(1);
             }

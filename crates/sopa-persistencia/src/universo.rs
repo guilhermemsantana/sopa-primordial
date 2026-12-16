@@ -356,6 +356,7 @@ mod testes {
         let config = ConfigMundo {
             largura: 600.0,
             altura: 600.0,
+            profundidade: 0.0,
             borda: Borda::Toroidal,
             semente: 21,
         };

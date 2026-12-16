@@ -58,3 +58,8 @@ export function registrarMetricas(m: Metricas) {
 
 /** Intervenção pendente: o próximo clique no mundo injeta esta espécie. */
 export const intervencao = signal<{ especie: string; quantidade: number } | null>(null);
+
+import type { Selecao } from '../render/renderizador';
+
+/** Molécula selecionada no 3D (clique), para o cartão de detalhes. */
+export const selecao = signal<Selecao | null>(null);

@@ -2,11 +2,11 @@
 
 use sopa_motor::Mundo;
 use sopa_motor::quimica::Quimica;
-use sopa_motor::quimica::config::ZONAS;
+use sopa_motor::quimica::config::{ModoAmbiente, ZONAS};
 
 use crate::mensagens::{
-    InfoComposto, InfoEspecie, InfoQuimica, InfoRaio, InfoZonas, MetricaLipidios, MetricaPolimero,
-    Metricas,
+    InfoComposto, InfoCosta, InfoEspecie, InfoQuimica, InfoRaio, InfoZonas, MetricaLipidios,
+    MetricaPolimero, Metricas,
 };
 
 /// Cor-base de cada grupo (RGB). Espécies do mesmo grupo variam o brilho.
@@ -61,6 +61,7 @@ pub fn info(q: &Quimica) -> InfoQuimica {
                 cor,
                 massa: e.massa,
                 carga: e.carga,
+                raio: e.raio,
                 justificativa: e.justificativa.clone(),
             }
         })
@@ -72,10 +73,31 @@ pub fn info(q: &Quimica) -> InfoQuimica {
         zonas: InfoZonas {
             colunas: q.amb.colunas,
             linhas: q.amb.linhas,
+            camadas: q.amb.camadas,
             zona: q.amb.zona.clone(),
             nomes: ZONAS.iter().map(|z| z.to_string()).collect(),
             temperatura: q.amb.temperatura.clone(),
             superficie: q.amb.superficie,
+            costa: match cfg.ambiente.modo {
+                ModoAmbiente::Costa => {
+                    let a = &cfg.ambiente;
+                    let meio = cfg.mundo.profundidade * 0.5;
+                    Some(InfoCosta {
+                        praia_largura: a.praia_largura,
+                        poca_profundidade: a.poca_profundidade,
+                        argila_espessura: a.argila_espessura,
+                        fontes: a
+                            .fontes_x
+                            .iter()
+                            .enumerate()
+                            .map(|(k, &x)| [x, a.fontes_z.get(k).copied().unwrap_or(meio)])
+                            .collect(),
+                        fonte_largura: a.fonte_largura,
+                        fonte_altura: a.fonte_altura,
+                    })
+                }
+                ModoAmbiente::Uniforme => None,
+            },
         },
         reacoes: cfg.reacoes.iter().map(|r| r.nome.clone()).collect(),
         ligacoes: cfg.ligacoes.iter().map(|l| l.nome.clone()).collect(),
@@ -131,5 +153,6 @@ pub fn ultimo_raio(m: &Mundo) -> Option<InfoRaio> {
         tick: r.tick,
         x: r.x,
         y: r.y,
+        z: r.z,
     })
 }

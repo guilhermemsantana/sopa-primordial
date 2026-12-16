@@ -131,15 +131,20 @@ pub struct InfoEspecie {
     pub cor: [u8; 3],
     pub massa: f32,
     pub carga: f32,
+    /// Raio físico (unidades do mundo): tamanho da esfera no 3D.
+    pub raio: f32,
     pub justificativa: String,
 }
 
-/// Mapa de zonas (grade de `colunas` x `linhas` células).
+/// Mapa de zonas (grade de `colunas` x `linhas` x `camadas` células; a
+/// célula (cx, cy, cz) é `(cz * linhas + cy) * colunas + cx`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct InfoZonas {
     pub colunas: u32,
     pub linhas: u32,
+    /// Camadas em z (1 em 2D).
+    pub camadas: u32,
     /// Zona de cada célula (índice em `nomes`).
     pub zona: Vec<u8>,
     pub nomes: Vec<String>,
@@ -147,6 +152,21 @@ pub struct InfoZonas {
     pub temperatura: Vec<f32>,
     /// y da superfície da água (0 = sem atmosfera).
     pub superficie: f32,
+    /// Formas da costa, para desenhar o cenário (só no modo costa).
+    pub costa: Option<InfoCosta>,
+}
+
+/// Geometria da costa: praia com poças e argila à esquerda, mar e fontes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct InfoCosta {
+    pub praia_largura: f32,
+    pub poca_profundidade: f32,
+    pub argila_espessura: f32,
+    /// Centro (x, z) de cada fonte hidrotermal, no fundo.
+    pub fontes: Vec<[f32; 2]>,
+    pub fonte_largura: f32,
+    pub fonte_altura: f32,
 }
 
 /// Métricas da química, enviadas uma vez por segundo.
@@ -182,6 +202,7 @@ pub struct InfoRaio {
     pub tick: u64,
     pub x: f32,
     pub y: f32,
+    pub z: f32,
 }
 
 /// Estado dinâmico, enviado algumas vezes por segundo.

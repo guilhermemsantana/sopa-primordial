@@ -11,12 +11,21 @@ use crate::quimica::{self, ConfigQuimica, EstadoQuimica, MORTO, Quimica};
 use crate::regras::{Borda, ErroRegras, Fisica, Interacao, Regras};
 use crate::rng::Sequencial;
 
+fn e_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+
 /// Configuração fixa do mundo (não muda depois da criação).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(TS))]
 pub struct ConfigMundo {
     pub largura: f32,
     pub altura: f32,
+    /// Profundidade (eixo z). 0 = mundo 2D (não aparece no JSON, então
+    /// universos 2D antigos mantêm o mesmo hash).
+    #[serde(default, skip_serializing_if = "e_zero")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<f32>", optional))]
+    pub profundidade: f32,
     pub borda: Borda,
     /// Semente explícita de toda a aleatoriedade do mundo.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
@@ -32,8 +41,11 @@ pub struct Particulas {
     pub tipo: Vec<u8>,
     pub x: Vec<f32>,
     pub y: Vec<f32>,
+    /// Profundidade (sempre 0 em 2D).
+    pub z: Vec<f32>,
     pub vx: Vec<f32>,
     pub vy: Vec<f32>,
+    pub vz: Vec<f32>,
     pub massa: Vec<f32>,
     pub energia: Vec<f32>,
     pub idade: Vec<u32>,
@@ -55,8 +67,10 @@ impl Particulas {
             self.tipo.len(),
             self.x.len(),
             self.y.len(),
+            self.z.len(),
             self.vx.len(),
             self.vy.len(),
+            self.vz.len(),
             self.massa.len(),
             self.energia.len(),
             self.idade.len(),
@@ -78,13 +92,18 @@ pub enum Evento {
     DefinirInteracao { a: u8, b: u8, interacao: Interacao },
     /// Altera a física do meio.
     DefinirFisica { fisica: Fisica },
-    /// Intervenção (modo química): coloca moléculas num disco. Fica visível na
-    /// cadeia, então nunca se confunde com algo que surgiu sozinho.
+    /// Intervenção (modo química): coloca moléculas num disco (numa esfera, em
+    /// 3D). Fica visível na cadeia, então nunca se confunde com algo que surgiu
+    /// sozinho.
     Injetar {
         especie: String,
         quantidade: u32,
         x: f32,
         y: f32,
+        /// Profundidade do centro (só em 3D).
+        #[serde(default, skip_serializing_if = "e_zero")]
+        #[cfg_attr(feature = "ts", ts(as = "Option<f32>", optional))]
+        z: f32,
         raio: f32,
     },
 }
@@ -122,6 +141,7 @@ pub struct Mundo {
     pub(crate) grid: Grid,
     pub(crate) fx: Vec<f32>,
     pub(crate) fy: Vec<f32>,
+    pub(crate) fz: Vec<f32>,
     pub(crate) ordenado: crate::passo::Ordenado,
 }
 
@@ -131,6 +151,8 @@ impl Mundo {
         regras.validar()?;
         if !(config.largura >= 10.0 && config.altura >= 10.0)
             || !(config.largura.is_finite() && config.altura.is_finite())
+            || !(config.profundidade == 0.0
+                || (config.profundidade >= 10.0 && config.profundidade.is_finite()))
         {
             return Err(ErroMundo::Tamanho);
         }
@@ -141,8 +163,14 @@ impl Mundo {
             p.tipo.push(rng.abaixo_de(regras.num_tipos as u32) as u8);
             p.x.push(rng.uniforme() * config.largura);
             p.y.push(rng.uniforme() * config.altura);
+            p.z.push(if config.profundidade > 0.0 {
+                rng.uniforme() * config.profundidade
+            } else {
+                0.0
+            });
             p.vx.push(0.0);
             p.vy.push(0.0);
+            p.vz.push(0.0);
             p.massa.push(1.0);
             p.energia.push(1.0);
             p.idade.push(0);
@@ -170,6 +198,7 @@ impl Mundo {
             grid: Grid::default(),
             fx: Vec::new(),
             fy: Vec::new(),
+            fz: Vec::new(),
             ordenado: Default::default(),
         }
     }
@@ -182,6 +211,7 @@ impl Mundo {
         let config = ConfigMundo {
             largura: cfg.mundo.largura,
             altura: cfg.mundo.altura,
+            profundidade: cfg.mundo.profundidade,
             borda: match cfg.ambiente.modo {
                 quimica::config::ModoAmbiente::Costa => Borda::Paredes,
                 quimica::config::ModoAmbiente::Uniforme => Borda::Toroidal,
@@ -201,6 +231,7 @@ impl Mundo {
         let amb = &q.amb;
         let inercia = &q.tab.inercia;
         let mut lig: Vec<[u32; 2]> = Vec::new();
+        let tres_d = config.profundidade > 0.0;
         for ini in &q.estado.config.inicial {
             let molde = q.estado.config.molde(&ini.especie).expect("validado");
             let zona = quimica::ambiente::indice_zona(&ini.zona);
@@ -215,11 +246,22 @@ impl Mundo {
             }
             for _ in 0..ini.quantidade {
                 let c = celulas[rng.abaixo_de(celulas.len() as u32) as usize] as u32;
-                let (cx, cy) = (c % amb.colunas, c / amb.colunas);
+                let [cx, cy, cz] = amb.coordenadas(c as usize);
                 let x0 = (cx as f32 + rng.uniforme()) * amb.tam_x;
                 let y0 = (cy as f32 + rng.uniforme()) * amb.tam_y;
+                let z0 = if tres_d {
+                    (cz as f32 + rng.uniforme()) * amb.tam_z
+                } else {
+                    0.0
+                };
                 let ang = core::f32::consts::TAU * rng.uniforme();
-                let (dx, dy) = (libm::cosf(ang), libm::sinf(ang));
+                let (mut dx, mut dy, mut dz) = (libm::cosf(ang), libm::sinf(ang), 0.0);
+                if tres_d {
+                    dz = 2.0 * rng.uniforme() - 1.0;
+                    let r = (1.0 - dz * dz).max(0.0).sqrt();
+                    dx *= r;
+                    dy *= r;
+                }
                 let mut d = 0.0;
                 for (k, &t) in molde.iter().enumerate() {
                     if k > 0 {
@@ -229,8 +271,10 @@ impl Mundo {
                     p.tipo.push(t);
                     p.x.push((x0 + d * dx).clamp(0.0, config.largura));
                     p.y.push((y0 + d * dy).clamp(0.0, config.altura));
+                    p.z.push((z0 + d * dz).clamp(0.0, config.profundidade));
                     p.vx.push(0.0);
                     p.vy.push(0.0);
+                    p.vz.push(0.0);
                     p.massa.push(inercia[t as usize]);
                     p.energia.push(1.0);
                     p.idade.push(0);
@@ -259,6 +303,7 @@ impl Mundo {
         Espaco {
             largura: self.config.largura,
             altura: self.config.altura,
+            profundidade: self.config.profundidade,
             borda: self.config.borda,
         }
     }
@@ -282,6 +327,7 @@ impl Mundo {
                 quantidade,
                 x,
                 y,
+                z,
                 raio,
             } => {
                 let q = self.quimica.as_ref().ok_or_else(|| {
@@ -295,7 +341,12 @@ impl Mundo {
                 if *quantidade == 0 || *quantidade > 5_000 {
                     return Err(ErroMundo::Invalido("quantidade entre 1 e 5000".into()));
                 }
-                if !(x.is_finite() && y.is_finite() && raio.is_finite() && *raio >= 0.0) {
+                if !(x.is_finite()
+                    && y.is_finite()
+                    && z.is_finite()
+                    && raio.is_finite()
+                    && *raio >= 0.0)
+                {
                     return Err(ErroMundo::Invalido("posição inválida".into()));
                 }
                 self.regras.clone()
@@ -333,6 +384,7 @@ impl Mundo {
             quantidade,
             x,
             y,
+            z,
             raio,
         } = evento
             && let Some(q) = self.quimica.as_mut()
@@ -344,7 +396,7 @@ impl Mundo {
                 &mut self.proximo_id,
                 &molde,
                 *quantidade,
-                (*x, *y),
+                [*x, *y, *z],
                 *raio,
                 semente,
                 tick,

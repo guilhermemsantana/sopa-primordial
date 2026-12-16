@@ -10,6 +10,8 @@ export const VERSAO_FRAME = 1;
 export const TAM_CABECALHO = 32;
 /** O frame traz a lista de ligações covalentes depois do corpo. */
 export const FLAG_LIGACOES = 1;
+/** Mundo 3D: o frame traz a profundidade e a coluna z depois do corpo. */
+export const FLAG_3D = 2;
 
 export interface Frame {
   seq: number;
@@ -18,9 +20,13 @@ export interface Frame {
   epoca: number;
   largura: number;
   altura: number;
-  /** Posições quantizadas: 0..65535 sobre a largura/altura. */
+  /** 0 em mundos 2D. */
+  profundidade: number;
+  /** Posições quantizadas: 0..65535 sobre a largura/altura/profundidade. */
   x: Uint16Array;
   y: Uint16Array;
+  /** Em 2D, tudo zero. */
+  z: Uint16Array;
   tipo: Uint8Array;
   /** Energia quantizada 0..255 (brilho). */
   energia: Uint8Array;
@@ -45,8 +51,19 @@ export function decodificarFrame(buf: ArrayBuffer): Frame {
   o += n;
   const energia = new Uint8Array(buf, o, n);
   o += n;
+  const flags = dv.getUint16(2, true);
+  let z = new Uint16Array(n);
+  let profundidade = 0;
+  if (flags & FLAG_3D) {
+    if (buf.byteLength < o + 4 + 2 * n) throw new Error('frame truncado');
+    profundidade = dv.getFloat32(o, true);
+    o += 4;
+    // Cópia: o deslocamento pode não ser múltiplo de 2.
+    z = new Uint16Array(buf.slice(o, o + 2 * n));
+    o += 2 * n;
+  }
   let ligacoes = new Uint32Array(0);
-  if (dv.getUint16(2, true) & FLAG_LIGACOES) {
+  if (flags & FLAG_LIGACOES) {
     if (buf.byteLength < o + 4) throw new Error('frame truncado');
     const m = dv.getUint32(o, true);
     o += 4;
@@ -62,8 +79,10 @@ export function decodificarFrame(buf: ArrayBuffer): Frame {
     epoca: dv.getUint32(20, true),
     largura: dv.getFloat32(24, true),
     altura: dv.getFloat32(28, true),
+    profundidade,
     x,
     y,
+    z,
     tipo,
     energia,
     ligacoes,

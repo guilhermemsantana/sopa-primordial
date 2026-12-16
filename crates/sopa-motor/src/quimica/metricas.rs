@@ -63,7 +63,7 @@ pub fn calcular(m: &Mundo) -> Option<Metricas> {
         }
         vivas += 1;
         contagem[t as usize] += 1;
-        let z = q.amb.zona[q.amb.celula(m.p.x[i], m.p.y[i])];
+        let z = q.amb.zona[q.amb.celula(m.p.x[i], m.p.y[i], m.p.z[i])];
         por_zona[z as usize][tab.grupo[t as usize] as usize] += 1;
         maior = maior.max(tab.massa[t as usize]);
     }
@@ -88,7 +88,7 @@ pub fn calcular(m: &Mundo) -> Option<Metricas> {
             for &(n, i) in &lista {
                 histograma[(n as usize).min(32)] += 1;
                 if n >= LONGA {
-                    let z = q.amb.zona[q.amb.celula(m.p.x[i], m.p.y[i])];
+                    let z = q.amb.zona[q.amb.celula(m.p.x[i], m.p.y[i], m.p.z[i])];
                     longas[z as usize] += 1;
                 }
             }

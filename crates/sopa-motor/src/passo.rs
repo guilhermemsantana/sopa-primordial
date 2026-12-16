@@ -14,6 +14,7 @@ use rayon::prelude::*;
 
 use crate::grid::Grid;
 use crate::mundo::{Mundo, Particulas};
+use crate::quimica::ambiente::{ARGILA, POCA};
 use crate::quimica::config::Fase;
 use crate::quimica::ligacoes::{self, NENHUMA};
 use crate::quimica::{MORTO, Quimica};
@@ -25,10 +26,12 @@ use crate::rng;
 pub struct Ordenado {
     pub x: Vec<f32>,
     pub y: Vec<f32>,
+    pub z: Vec<f32>,
     pub tipo: Vec<u8>,
     pub id: Vec<u32>,
     pub fx: Vec<f32>,
     pub fy: Vec<f32>,
+    pub fz: Vec<f32>,
     /// Quantas ligações covalentes cada partícula tem (modo química).
     pub nlig: Vec<u8>,
     /// Parceiro de reação escolhido (índice no vetor de partículas) e reação.
@@ -40,12 +43,14 @@ impl Ordenado {
     fn reunir(&mut self, grid: &Grid, p: &Particulas) {
         self.x.clear();
         self.y.clear();
+        self.z.clear();
         self.tipo.clear();
         self.id.clear();
         for &i in &grid.indices {
             let i = i as usize;
             self.x.push(p.x[i]);
             self.y.push(p.y[i]);
+            self.z.push(p.z[i]);
             self.tipo.push(p.tipo[i]);
             self.id.push(p.id[i]);
         }
@@ -134,7 +139,7 @@ pub fn passo(m: &mut Mundo) {
 
     // 1. Grid espacial (partículas mortas ficam de fora).
     m.grid
-        .reconstruir(&espaco, raio_max, &m.p.x, &m.p.y, &m.p.tipo);
+        .reconstruir(&espaco, raio_max, &m.p.x, &m.p.y, &m.p.z, &m.p.tipo);
 
     // 2. Forças: cada partícula calcula só a sua.
     //
@@ -147,6 +152,8 @@ pub fn passo(m: &mut Mundo) {
     m.fx.resize(n, 0.0);
     m.fy.clear();
     m.fy.resize(n, 0.0);
+    m.fz.clear();
+    m.fz.resize(n, 0.0);
     {
         let grid = &m.grid;
         let ord = &mut m.ordenado;
@@ -160,13 +167,14 @@ pub fn passo(m: &mut Mundo) {
                     .map(|&i| ligacoes::quantas(q.lig[i as usize])),
             );
         }
-        let (ox, oy, ot, oid, onl) = (&ord.x, &ord.y, &ord.tipo, &ord.id, &ord.nlig);
-        let (px, py, pt) = (&m.p.x, &m.p.y, &m.p.tipo);
+        let (ox, oy, oz, ot, oid, onl) = (&ord.x, &ord.y, &ord.z, &ord.tipo, &ord.id, &ord.nlig);
+        let (px, py, pz, pt) = (&m.p.x, &m.p.y, &m.p.z, &m.p.tipo);
         let tabela = TabelaInteracao::nova(&m.regras, q);
         let nucleo = m.regras.fisica.raio_nucleo;
         let indices = &grid.indices;
         ord.fx.resize(vivas, 0.0);
         ord.fy.resize(vivas, 0.0);
+        ord.fz.resize(vivas, 0.0);
         ord.cand_j.clear();
         ord.cand_j.resize(vivas, u32::MAX);
         ord.cand_r.clear();
@@ -174,13 +182,14 @@ pub fn passo(m: &mut Mundo) {
         (
             ord.fx.par_iter_mut(),
             ord.fy.par_iter_mut(),
+            ord.fz.par_iter_mut(),
             ord.cand_j.par_iter_mut(),
             ord.cand_r.par_iter_mut(),
         )
             .into_par_iter()
             .enumerate()
-            .for_each(|(k, (fx_k, fy_k, cj_k, cr_k))| {
-                let (xi, yi, ti, idi) = (ox[k], oy[k], ot[k], oid[k]);
+            .for_each(|(k, (fx_k, fy_k, fz_k, cj_k, cr_k))| {
+                let (xi, yi, zi, ti, idi) = (ox[k], oy[k], oz[k], ot[k], oid[k]);
                 let i_orig = indices[k] as usize;
                 // Ligações desta partícula e se ela ainda tem vaga para outra.
                 let (lig_i, nl_i, vaga_i) = match q {
@@ -188,7 +197,7 @@ pub fn passo(m: &mut Mundo) {
                     None => ([NENHUMA; 2], 0, false),
                 };
                 let linha = tabela.linha(ti);
-                let (mut fx, mut fy) = (0.0f32, 0.0f32);
+                let (mut fx, mut fy, mut fz) = (0.0f32, 0.0f32, 0.0f32);
                 let mut melhor_u = f32::INFINITY;
                 let mut melhor_id = u32::MAX;
                 for &c in grid.vizinhas(grid.celula_ordenada(k)) {
@@ -197,8 +206,8 @@ pub fn passo(m: &mut Mundo) {
                         if j == k {
                             continue;
                         }
-                        let (dx, dy) = espaco.vetor(xi, yi, ox[j], oy[j]);
-                        let d2 = dx * dx + dy * dy;
+                        let [dx, dy, dz] = espaco.vetor3([xi, yi, zi], [ox[j], oy[j], oz[j]]);
+                        let d2 = dx * dx + dy * dy + dz * dz;
                         let par = &linha[ot[j] as usize];
                         if d2 >= par.raio2 || d2 == 0.0 {
                             continue;
@@ -217,8 +226,12 @@ pub fn passo(m: &mut Mundo) {
                             if u < melhor_u || (u == melhor_u && idj < melhor_id) {
                                 // Probabilidade na célula da molécula de menor id:
                                 // as duas pontas do par calculam o mesmo valor.
-                                let (xl, yl) = if idi < idj { (xi, yi) } else { (ox[j], oy[j]) };
-                                let cel = q.amb.celula(xl, yl);
+                                let (xl, yl, zl) = if idi < idj {
+                                    (xi, yi, zi)
+                                } else {
+                                    (ox[j], oy[j], oz[j])
+                                };
+                                let cel = q.amb.celula(xl, yl, zl);
                                 let nc = q.tab.num_celulas;
                                 let nl_j = onl[j];
                                 // Formar ligação: as duas com vaga e ainda não
@@ -254,6 +267,7 @@ pub fn passo(m: &mut Mundo) {
                         let f = curva(d * par.inv_raio, par.forca, nucleo) * par.raio / d;
                         fx += dx * f;
                         fy += dy * f;
+                        fz += dz * f;
                     }
                 }
                 // Ligações covalentes: mola até encostar e, se a vizinha for um
@@ -268,14 +282,15 @@ pub fn passo(m: &mut Mundo) {
                         }
                         let b = b as usize;
                         let tb = pt[b];
-                        let (dx, dy) = espaco.vetor(xi, yi, px[b], py[b]);
-                        let d = (dx * dx + dy * dy).sqrt().max(1e-3);
+                        let [dx, dy, dz] = espaco.vetor3([xi, yi, zi], [px[b], py[b], pz[b]]);
+                        let d = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-3);
                         let rb = q.tab.raio[tb as usize];
                         let r0 = ri + rb;
                         let tipo = q.tab.ligacao(ti, tb).expect("ligação válida");
                         let f = q.tab.ligs[tipo].mola * (d - r0).clamp(-r0, 2.0 * r0) / d;
                         fx += dx * f;
                         fy += dy * f;
+                        fz += dz * f;
                         let rig = q.tab.rigidez[tb as usize];
                         if rig > 0.0 {
                             for &c in &q.lig[b] {
@@ -283,13 +298,15 @@ pub fn passo(m: &mut Mundo) {
                                     continue;
                                 }
                                 let c = c as usize;
-                                let (ex, ey) = espaco.vetor(xi, yi, px[c], py[c]);
-                                let e = (ex * ex + ey * ey).sqrt().max(1e-3);
+                                let [ex, ey, ez] =
+                                    espaco.vetor3([xi, yi, zi], [px[c], py[c], pz[c]]);
+                                let e = (ex * ex + ey * ey + ez * ez).sqrt().max(1e-3);
                                 let alvo = ri + 2.0 * rb + q.tab.raio[pt[c] as usize];
                                 if e < alvo {
                                     let f = -rig * (alvo - e) / e;
                                     fx += ex * f;
                                     fy += ey * f;
+                                    fz += ez * f;
                                 }
                             }
                         }
@@ -297,11 +314,13 @@ pub fn passo(m: &mut Mundo) {
                 }
                 *fx_k = fx;
                 *fy_k = fy;
+                *fz_k = fz;
             });
         // Devolve as forças (e escolhas) para a ordem do vetor de partículas.
         for (k, &i) in grid.indices.iter().enumerate() {
             m.fx[i as usize] = ord.fx[k];
             m.fy[i as usize] = ord.fy[k];
+            m.fz[i as usize] = ord.fz[k];
         }
         if let Some(qm) = quimica.as_deref_mut() {
             qm.cand_j.clear();
@@ -335,31 +354,26 @@ pub fn passo(m: &mut Mundo) {
             .collect();
         (q, ruido)
     });
-    let fx = &m.fx;
-    let fy = &m.fy;
-    let p = &mut m.p;
-    (
-        p.x.par_iter_mut(),
-        p.y.par_iter_mut(),
-        p.vx.par_iter_mut(),
-        p.vy.par_iter_mut(),
-        p.idade.par_iter_mut(),
-        p.id.par_iter(),
-        p.tipo.par_iter(),
-        p.massa.par_iter(),
-        fx.par_iter(),
-        fy.par_iter(),
-    )
+    let tres_d = espaco.tres_d();
+    let (fx, fy, fz) = (&m.fx, &m.fy, &m.fz);
+    let p = &m.p;
+    // Calcula o novo estado de cada partícula lendo só o estado antigo
+    // (posição, velocidade); depois grava. Ordem de operações igual à do 2D.
+    let novos: Vec<[f32; 6]> = (0..n)
         .into_par_iter()
-        .for_each(|(x, y, vx, vy, idade, &id, &tipo, &massa, &fx, &fy)| {
+        .map(|i| {
+            let (x, y, z) = (p.x[i], p.y[i], p.z[i]);
+            let (vx, vy, vz) = (p.vx[i], p.vy[i], p.vz[i]);
+            let tipo = p.tipo[i];
             if tipo == MORTO {
-                return;
+                return [x, y, z, vx, vy, vz];
             }
-            let inv_m = 1.0 / massa;
+            let id = p.id[i];
+            let inv_m = 1.0 / p.massa[i];
             let mut amp = amplitude;
-            let (mut fx, mut fy) = (fx, fy);
+            let (mut fx, mut fy, mut fz) = (fx[i], fy[i], fz[i]);
             if let Some((q, ruido)) = &externo {
-                let c = q.amb.celula(*x, *y);
+                let c = q.amb.celula(x, y, z);
                 amp *= ruido[c];
                 // Adsorção: presa ao mineral, a molécula perde mobilidade.
                 let mob = q.tab.mobilidade[q.amb.zona[c] as usize * q.tab.n + tipo as usize];
@@ -367,33 +381,64 @@ pub fn passo(m: &mut Mundo) {
                     amp *= mob;
                     fx *= mob;
                     fy *= mob;
+                    fz *= mob;
+                }
+                // Em 3D, o que a argila adsorve assenta no fundo das poças e fica
+                // preso à superfície do mineral: anda sobre um plano.
+                let zona = q.amb.zona[c];
+                if q.amb.forca_argila > 0.0
+                    && (zona == ARGILA || zona == POCA)
+                    && q.tab.mobilidade[ARGILA as usize * q.tab.n + tipo as usize] < 1.0
+                {
+                    fy -= q.amb.forca_argila * (y - q.amb.plano_argila);
                 }
                 let sup = q.amb.superficie;
                 if sup > 0.0 {
                     let f = &q.config().forcas;
                     match q.tab.fase[tipo as usize] {
-                        Fase::Gas if *y > sup => fy -= f.empuxo_gas,
-                        Fase::Dissolvido if *y < sup => fy += f.chuva,
+                        Fase::Gas if y > sup => fy -= f.empuxo_gas,
+                        Fase::Dissolvido if y < sup => fy += f.chuva,
                         _ => {}
                     }
                 }
             }
-            let mut nvx = *vx * atrito + fx * fator * inv_m * dt;
-            let mut nvy = *vy * atrito + fy * fator * inv_m * dt;
+            let mut nvx = vx * atrito + fx * fator * inv_m * dt;
+            let mut nvy = vy * atrito + fy * fator * inv_m * dt;
+            let mut nvz = vz * atrito + fz * fator * inv_m * dt;
             if amp > 0.0 {
                 let (gx, gy) =
                     rng::gaussianas(rng::contador(semente, tick, id, rng::canal::BROWNIANO));
                 nvx += amp * gx * inv_m;
                 nvy += amp * gy * inv_m;
+                if tres_d {
+                    let (gz, _) =
+                        rng::gaussianas(rng::contador(semente, tick, id, rng::canal::BROWNIANO_Z));
+                    nvz += amp * gz * inv_m;
+                }
             }
-            let (px, nvx) = espaco.borda_x(*x + nvx * dt, nvx);
-            let (py, nvy) = espaco.borda_y(*y + nvy * dt, nvy);
-            *x = px;
-            *y = py;
-            *vx = nvx;
-            *vy = nvy;
-            *idade = idade.saturating_add(1);
-        });
+            let (px, nvx) = espaco.borda_x(x + nvx * dt, nvx);
+            let (py, nvy) = espaco.borda_y(y + nvy * dt, nvy);
+            let (pz, nvz) = if tres_d {
+                espaco.borda_z(z + nvz * dt, nvz)
+            } else {
+                (z, vz)
+            };
+            [px, py, pz, nvx, nvy, nvz]
+        })
+        .collect();
+    let p = &mut m.p;
+    for (i, v) in novos.iter().enumerate() {
+        if p.tipo[i] == MORTO {
+            continue;
+        }
+        p.x[i] = v[0];
+        p.y[i] = v[1];
+        p.z[i] = v[2];
+        p.vx[i] = v[3];
+        p.vy[i] = v[4];
+        p.vz[i] = v[5];
+        p.idade[i] = p.idade[i].saturating_add(1);
+    }
 
     // 4. Reações, fontes e escapes (sequencial, em ordem de índice).
     if let Some(qm) = quimica.as_deref_mut()
@@ -423,7 +468,7 @@ pub fn energia_cinetica(m: &Mundo) -> f64 {
             if p.tipo[i] == MORTO {
                 0.0
             } else {
-                0.5 * p.massa[i] * (p.vx[i] * p.vx[i] + p.vy[i] * p.vy[i])
+                0.5 * p.massa[i] * (p.vx[i] * p.vx[i] + p.vy[i] * p.vy[i] + p.vz[i] * p.vz[i])
             }
         })
         .collect();

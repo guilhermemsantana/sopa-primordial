@@ -93,23 +93,28 @@ struct Nascimento {
     tipo: u8,
     x: f32,
     y: f32,
+    z: f32,
     vx: f32,
     vy: f32,
+    vz: f32,
     /// Liga-se à partícula do nascimento anterior (contas de um composto).
     liga_anterior: bool,
 }
 
-/// Posições das contas de uma molécula em linha, a partir de (x, y), na
-/// direção `ang`, cada uma encostada na anterior.
-fn enfileirar(raio: &[f32], molde: &[u8], x: f32, y: f32, ang: f32) -> Vec<(f32, f32)> {
-    let (c, s) = (libm::cosf(ang), libm::sinf(ang));
+/// Posições das contas de uma molécula em linha, a partir de `origem`, na
+/// direção `dir` (unitária), cada uma encostada na anterior.
+fn enfileirar(raio: &[f32], molde: &[u8], origem: [f32; 3], dir: [f32; 3]) -> Vec<[f32; 3]> {
     let mut d = 0.0;
     let mut out = Vec::with_capacity(molde.len());
     for (k, &t) in molde.iter().enumerate() {
         if k > 0 {
             d += raio[molde[k - 1] as usize] + raio[t as usize];
         }
-        out.push((x + d * c, y + d * s));
+        out.push([
+            origem[0] + d * dir[0],
+            origem[1] + d * dir[1],
+            origem[2] + d * dir[2],
+        ]);
     }
     out
 }
@@ -158,7 +163,7 @@ impl Quimica {
             self.estado.ultimo_raio = raio;
         }
         self.tab
-            .contar_catalisadores(&self.amb, &p.tipo, &p.x, &p.y);
+            .contar_catalisadores(&self.amb, &p.tipo, [&p.x, &p.y, &p.z]);
         self.tab.atualizar_probabilidades(&self.amb, &self.energia);
     }
 
@@ -196,7 +201,7 @@ impl Quimica {
             }
             // Sumidouro: a molécula inteira sai (adsorção, sedimentação).
             if !self.tab.sumidouro[ti as usize].is_empty() {
-                let z = self.amb.zona[self.amb.celula(p.x[i], p.y[i])];
+                let z = self.amb.zona[self.amb.celula(p.x[i], p.y[i], p.z[i])];
                 let u = rng::uniforme(rng::contador(semente, tick, p.id[i], rng::canal::SUMIDOURO));
                 let sai = self.tab.sumidouro[ti as usize]
                     .iter()
@@ -230,7 +235,7 @@ impl Quimica {
             // Monômeros presos numa cadeia ficam protegidos.
             let lista = &self.tab.uni[ti as usize];
             if !lista.is_empty() && !ligada {
-                let c = self.amb.celula(p.x[i], p.y[i]);
+                let c = self.amb.celula(p.x[i], p.y[i], p.z[i]);
                 let u = rng::uniforme(rng::contador(
                     semente,
                     tick,
@@ -275,8 +280,10 @@ impl Quimica {
                 p.tipo[cursor] = b.tipo;
                 p.x[cursor] = b.x;
                 p.y[cursor] = b.y;
+                p.z[cursor] = b.z;
                 p.vx[cursor] = b.vx;
                 p.vy[cursor] = b.vy;
+                p.vz[cursor] = b.vz;
                 p.massa[cursor] = inercia;
                 p.energia[cursor] = 1.0;
                 p.idade[cursor] = 0;
@@ -287,8 +294,10 @@ impl Quimica {
                 p.tipo.push(b.tipo);
                 p.x.push(b.x);
                 p.y.push(b.y);
+                p.z.push(b.z);
                 p.vx.push(b.vx);
                 p.vy.push(b.vy);
+                p.vz.push(b.vz);
                 p.massa.push(inercia);
                 p.energia.push(1.0);
                 p.idade.push(0);
@@ -360,7 +369,7 @@ impl Quimica {
         {
             return false;
         }
-        let c = self.amb.celula(p.x[i], p.y[i]);
+        let c = self.amb.celula(p.x[i], p.y[i], p.z[i]);
         let reacao = &self.tab.reacoes[r];
         let (delta, k, massa) = (
             reacao.delta_energia,
@@ -394,7 +403,7 @@ impl Quimica {
                     continue;
                 };
                 let r = self.tab.ligs[k].r_quebra as usize;
-                let c = self.amb.celula(p.x[i], p.y[i]);
+                let c = self.amb.celula(p.x[i], p.y[i], p.z[i]);
                 let prob = self.tab.prob[r * nc + c];
                 if prob <= 0.0 {
                     continue;
@@ -426,7 +435,7 @@ impl Quimica {
         semente: u64,
         tick: u64,
     ) -> bool {
-        let c = self.amb.celula(p.x[i], p.y[i]);
+        let c = self.amb.celula(p.x[i], p.y[i], p.z[i]);
         if !self.pagar_energia(self.tab.reacoes[r].delta_energia, c) {
             return false;
         }
@@ -438,16 +447,17 @@ impl Quimica {
             None => vec![i],
         };
         // Velocidade do centro de massa (momento conservado).
-        let (mut mx, mut my, mut mt) = (0.0f32, 0.0f32, 0.0f32);
+        let (mut mx, mut my, mut mz, mut mt) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
         for &v in &vagas {
             let m = self.tab.massa[p.tipo[v] as usize];
             mx += m * p.vx[v];
             my += m * p.vy[v];
+            mz += m * p.vz[v];
             mt += m;
         }
-        let (vx, vy) = (mx / mt, my / mt);
+        let (vx, vy, vz) = (mx / mt, my / mt, mz / mt);
         let base = vagas[0];
-        let (bx, by) = (p.x[base], p.y[base]);
+        let (bx, by, bz) = (p.x[base], p.y[base], p.z[base]);
         let raio_base = self.tab.raio[p.tipo[base] as usize];
         for (k, &prod) in reacao.produtos.iter().enumerate() {
             if let Some(&v) = vagas.get(k) {
@@ -455,6 +465,7 @@ impl Quimica {
                 p.massa[v] = self.tab.inercia[prod as usize];
                 p.vx[v] = vx;
                 p.vy[v] = vy;
+                p.vz[v] = vz;
                 p.idade[v] = 0;
             } else {
                 // Produto extra: nasce encostado na molécula base, em direção sorteada.
@@ -464,16 +475,19 @@ impl Quimica {
                     p.id[base] ^ (k as u32) << 24,
                     rng::canal::POSICAO,
                 );
-                let ang = core::f32::consts::TAU * rng::uniforme(bits);
+                let dir = crate::geometria::direcao(bits, self.amb.tres_d);
                 let d = raio_base + self.tab.raio[prod as usize];
                 let largura = self.estado.config.mundo.largura;
                 let altura = self.estado.config.mundo.altura;
+                let profundidade = self.estado.config.mundo.profundidade;
                 nascimentos.push(Nascimento {
                     tipo: prod,
-                    x: (bx + d * libm::cosf(ang)).rem_euclid(largura),
-                    y: (by + d * libm::sinf(ang)).clamp(0.0, altura),
+                    x: (bx + d * dir[0]).rem_euclid(largura),
+                    y: (by + d * dir[1]).clamp(0.0, altura),
+                    z: (bz + d * dir[2]).clamp(0.0, profundidade),
                     vx,
                     vy,
+                    vz,
                     liga_anterior: false,
                 });
             }
@@ -525,20 +539,32 @@ impl Quimica {
             for q in 0..quantas {
                 let bits = rng::contador(semente, tick, base + 1 + q, rng::canal::FONTES ^ 0xF1);
                 let c = celulas[((bits >> 32) as usize * celulas.len()) >> 32];
-                let (cx, cy) = (c as u32 % self.amb.colunas, c as u32 / self.amb.colunas);
+                let [cx, cy, cz] = self.amb.coordenadas(c);
                 let fx = rng::uniforme(bits);
                 let fy = rng::uniforme(bits.rotate_left(24));
-                let ang = core::f32::consts::TAU * rng::uniforme(bits.rotate_left(48));
                 let x0 = (cx as f32 + fx) * self.amb.tam_x;
                 let y0 = (cy as f32 + fy) * self.amb.tam_y;
-                let pos = enfileirar(&self.tab.raio, &molde, x0, y0, ang);
-                for (k, (&t, (x, y))) in molde.iter().zip(pos).enumerate() {
+                let (z0, dir) = if self.amb.tres_d {
+                    let extra = rng::misturar(bits);
+                    let fz = rng::uniforme(extra);
+                    (
+                        (cz as f32 + fz) * self.amb.tam_z,
+                        crate::geometria::direcao(extra.rotate_left(24), true),
+                    )
+                } else {
+                    let ang = core::f32::consts::TAU * rng::uniforme(bits.rotate_left(48));
+                    (0.0, [libm::cosf(ang), libm::sinf(ang), 0.0])
+                };
+                let pos = enfileirar(&self.tab.raio, &molde, [x0, y0, z0], dir);
+                for (k, (&t, [x, y, z])) in molde.iter().zip(pos).enumerate() {
                     nascimentos.push(Nascimento {
                         tipo: t,
                         x: x.clamp(0.0, cfg.mundo.largura),
                         y: y.clamp(0.0, cfg.mundo.altura),
+                        z: z.clamp(0.0, cfg.mundo.profundidade),
                         vx: 0.0,
                         vy: 0.0,
+                        vz: 0.0,
                         liga_anterior: k > 0,
                     });
                 }
@@ -561,7 +587,8 @@ impl Quimica {
         m
     }
 
-    /// Intervenção: coloca `quantidade` moléculas num disco (gravada na cadeia).
+    /// Intervenção: coloca `quantidade` moléculas num disco, ou numa esfera em
+    /// 3D (gravada na cadeia).
     /// `molde` são as espécies das contas (uma, ou várias para um composto).
     #[allow(clippy::too_many_arguments)]
     pub fn injetar(
@@ -570,34 +597,58 @@ impl Quimica {
         proximo_id: &mut u32,
         molde: &[u8],
         quantidade: u32,
-        centro: (f32, f32),
+        centro: [f32; 3],
         raio: f32,
         semente: u64,
         tick: u64,
     ) {
-        let (largura, altura) = (
+        let (largura, altura, profundidade) = (
             self.estado.config.mundo.largura,
             self.estado.config.mundo.altura,
+            self.estado.config.mundo.profundidade,
         );
         self.lig.resize(p.len(), [NENHUMA; 2]);
         let massa = self.massa_molde(molde);
         for q in 0..quantidade {
             let bits = rng::contador(semente, tick, q, rng::canal::POSICAO ^ 0x1717);
-            let ang = core::f32::consts::TAU * rng::uniforme(bits);
-            let d = raio * rng::uniforme(bits.rotate_left(24)).sqrt();
-            let giro = core::f32::consts::TAU * rng::uniforme(bits.rotate_left(48));
-            let x0 = centro.0 + d * libm::cosf(ang);
-            let y0 = centro.1 + d * libm::sinf(ang);
-            let pos = enfileirar(&self.tab.raio, molde, x0, y0, giro);
-            for (k, (&t, (x, y))) in molde.iter().zip(pos).enumerate() {
+            let (origem, dir) = if self.amb.tres_d {
+                // Uniforme na esfera: direção uniforme e raio ∝ u^(1/3).
+                let extra = rng::misturar(bits);
+                let lado = crate::geometria::direcao(bits, true);
+                let d = raio * libm::cbrtf(rng::uniforme(extra));
+                (
+                    [
+                        centro[0] + d * lado[0],
+                        centro[1] + d * lado[1],
+                        centro[2] + d * lado[2],
+                    ],
+                    crate::geometria::direcao(extra.rotate_left(24), true),
+                )
+            } else {
+                let ang = core::f32::consts::TAU * rng::uniforme(bits);
+                let d = raio * rng::uniforme(bits.rotate_left(24)).sqrt();
+                let giro = core::f32::consts::TAU * rng::uniforme(bits.rotate_left(48));
+                (
+                    [
+                        centro[0] + d * libm::cosf(ang),
+                        centro[1] + d * libm::sinf(ang),
+                        0.0,
+                    ],
+                    [libm::cosf(giro), libm::sinf(giro), 0.0],
+                )
+            };
+            let pos = enfileirar(&self.tab.raio, molde, origem, dir);
+            for (k, (&t, [x, y, z])) in molde.iter().zip(pos).enumerate() {
                 let id = *proximo_id;
                 *proximo_id += 1;
                 p.id.push(id);
                 p.tipo.push(t);
                 p.x.push(x.clamp(0.0, largura));
                 p.y.push(y.clamp(0.0, altura));
+                p.z.push(z.clamp(0.0, profundidade));
                 p.vx.push(0.0);
                 p.vy.push(0.0);
+                p.vz.push(0.0);
                 p.massa.push(self.tab.inercia[t as usize]);
                 p.energia.push(1.0);
                 p.idade.push(0);
@@ -654,5 +705,5 @@ pub fn compactar(p: &mut Particulas, lig: &mut Vec<[u32; 2]>) {
             p.$c.retain(|_| { let m = manter[k]; k += 1; m });
         )*};
     }
-    filtrar!(id, tipo, x, y, vx, vy, massa, energia, idade);
+    filtrar!(id, tipo, x, y, z, vx, vy, vz, massa, energia, idade);
 }

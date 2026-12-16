@@ -19,6 +19,8 @@ pub mod canal {
     pub const POSICAO: u64 = 6;
     pub const QUEBRA: u64 = 7;
     pub const SUMIDOURO: u64 = 8;
+    /// Ruído browniano no eixo z (só em 3D).
+    pub const BROWNIANO_Z: u64 = 9;
 }
 
 #[inline(always)]
@@ -27,6 +29,12 @@ fn splitmix64(mut z: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
+}
+
+/// Mistura 64 bits em outros 64 independentes (para tirar mais números do mesmo sorteio).
+#[inline(always)]
+pub fn misturar(bits: u64) -> u64 {
+    splitmix64(bits)
 }
 
 /// 64 bits aleatórios em função de (semente, tick, id, canal).

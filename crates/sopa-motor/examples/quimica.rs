@@ -1,7 +1,7 @@
 //! Roda a química sem interface e imprime contagens por grupo e zona.
 //!
 //! ```sh
-//! cargo run --release -p sopa-motor --example quimica -- config/terra-primitiva.toml 18000 1000
+//! cargo run --release -p sopa-motor --example quimica -- config/terra-primitiva.toml 18000 1000   (3D; a versão 2D é terra-primitiva-2d.toml)
 //! ```
 //!
 //! Intervenção opcional (como o botão Injetar), por variável de ambiente:
@@ -51,6 +51,7 @@ fn main() {
                 quantidade: *q,
                 x: *x,
                 y: *y,
+                z: 0.0,
                 raio: *r,
             })
             .expect("injetar");
