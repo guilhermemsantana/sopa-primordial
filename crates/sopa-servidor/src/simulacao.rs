@@ -75,6 +75,7 @@ struct Sim {
     saidas: Saidas,
     ultimo_snapshot: UltimoSnapshot,
     intervalo_snapshot: Duration,
+    checkpoint_a_cada_ticks: u64,
     pausado: bool,
     velocidade: Velocidade,
     passos_pendentes: u32,
@@ -269,6 +270,14 @@ impl Sim {
                 }
                 self.mundo.passo();
                 self.frame_sujo = true;
+                if self.checkpoint_a_cada_ticks > 0
+                    && self.mundo.tick.is_multiple_of(self.checkpoint_a_cada_ticks)
+                {
+                    let _ = self.persistencia.send(Pedido::Checkpoint {
+                        tick: self.mundo.tick,
+                        hash: self.mundo.hash(),
+                    });
+                }
                 if self.passos_pendentes > 0 {
                     self.passos_pendentes -= 1;
                 }
@@ -314,6 +323,8 @@ pub struct Parametros {
     pub saidas: Saidas,
     pub ultimo_snapshot: UltimoSnapshot,
     pub intervalo_snapshot: Duration,
+    /// 0 desliga os checkpoints de hash.
+    pub checkpoint_a_cada_ticks: u64,
 }
 
 pub fn iniciar(p: Parametros) -> (mpsc::Sender<Comando>, std::thread::JoinHandle<()>) {
@@ -325,6 +336,7 @@ pub fn iniciar(p: Parametros) -> (mpsc::Sender<Comando>, std::thread::JoinHandle
         saidas: p.saidas,
         ultimo_snapshot: p.ultimo_snapshot,
         intervalo_snapshot: p.intervalo_snapshot,
+        checkpoint_a_cada_ticks: p.checkpoint_a_cada_ticks,
         pausado: false,
         velocidade: Velocidade::X1,
         passos_pendentes: 0,

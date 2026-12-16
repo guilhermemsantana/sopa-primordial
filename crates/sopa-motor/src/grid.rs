@@ -76,7 +76,8 @@ impl Grid {
             cursor[c] += 1;
         }
         self.celula_ord.clear();
-        self.celula_ord.extend(self.indices.iter().map(|&i| self.celula_de[i as usize]));
+        self.celula_ord
+            .extend(self.indices.iter().map(|&i| self.celula_de[i as usize]));
     }
 
     fn calcular_vizinhos(&mut self, borda: Borda) {

@@ -24,6 +24,8 @@ pub enum Pedido {
         /// Resposta para o cliente que pediu (snapshots automáticos não têm).
         cliente: Option<oneshot::Sender<MensagemServidor>>,
     },
+    /// Hash do estado num tick, para conferir o determinismo no replay.
+    Checkpoint { tick: u64, hash: [u8; 32] },
     /// Snapshot final + bloco de encerramento. Última mensagem.
     Encerrar {
         mundo: Box<Mundo>,
@@ -87,6 +89,11 @@ pub fn iniciar(
                                     bloco: None,
                                 },
                             });
+                        }
+                    }
+                    Pedido::Checkpoint { tick, hash } => {
+                        if let Err(e) = universo.gravar_checkpoint(tick, hash) {
+                            tracing::error!("falha ao gravar checkpoint: {e}");
                         }
                     }
                     Pedido::Encerrar { mundo, resposta } => {

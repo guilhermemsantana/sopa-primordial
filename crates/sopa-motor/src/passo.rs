@@ -63,7 +63,12 @@ impl TabelaInteracao {
             .matriz
             .iter()
             .flatten()
-            .map(|i: &Interacao| Par { forca: i.forca, raio: i.raio, raio2: i.raio * i.raio, inv_raio: 1.0 / i.raio })
+            .map(|i: &Interacao| Par {
+                forca: i.forca,
+                raio: i.raio,
+                raio2: i.raio * i.raio,
+                inv_raio: 1.0 / i.raio,
+            })
             .collect();
         Self { n, dados }
     }

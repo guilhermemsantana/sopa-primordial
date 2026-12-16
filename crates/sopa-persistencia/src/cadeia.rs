@@ -4,9 +4,8 @@
 //! nem mineração: há um único autor. Isso permite detectar qualquer alteração
 //! ou corrupção do histórico.
 //!
-//! No MVP são gravados: `genese`, `regra`, `snapshot`, `encerramento` e
-//! `retomada`. Checkpoints periódicos, ramos e o verificador completo
-//! entram na fase 2.
+//! São gravados: `genese`, `regra`, `snapshot`, `checkpoint` (hash do estado
+//! a cada N ticks), `encerramento` e `retomada`. Ramos entram mais tarde.
 
 use std::path::Path;
 
@@ -25,6 +24,7 @@ pub mod tipo {
     pub const SNAPSHOT: &str = "snapshot";
     pub const ENCERRAMENTO: &str = "encerramento";
     pub const RETOMADA: &str = "retomada";
+    pub const CHECKPOINT: &str = "checkpoint";
 }
 
 /// Um bloco da cadeia.
