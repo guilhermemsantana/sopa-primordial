@@ -64,6 +64,14 @@ pub fn hash_estado(m: &Mundo) -> [u8; 32] {
                 h.update(&l[1].to_le_bytes());
             }
         }
+        // Pares de bases, também só se existirem.
+        if q.par.iter().any(|&v| v != crate::quimica::ligacoes::NENHUMA) {
+            h.update(b"PARES");
+            h.update(&(q.par.len() as u64).to_le_bytes());
+            for v in &q.par {
+                h.update(&v.to_le_bytes());
+            }
+        }
     }
     *h.finalize().as_bytes()
 }

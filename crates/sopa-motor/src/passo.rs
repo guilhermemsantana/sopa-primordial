@@ -192,9 +192,14 @@ pub fn passo(m: &mut Mundo) {
                 let (xi, yi, zi, ti, idi) = (ox[k], oy[k], oz[k], ot[k], oid[k]);
                 let i_orig = indices[k] as usize;
                 // Ligações desta partícula e se ela ainda tem vaga para outra.
-                let (lig_i, nl_i, vaga_i) = match q {
-                    Some(q) => (q.lig[i_orig], onl[k], onl[k] < q.tab.valencia[ti as usize]),
-                    None => ([NENHUMA; 2], 0, false),
+                let (lig_i, nl_i, vaga_i, par_i) = match q {
+                    Some(q) => (
+                        q.lig[i_orig],
+                        onl[k],
+                        onl[k] < q.tab.valencia[ti as usize],
+                        q.par[i_orig],
+                    ),
+                    None => ([NENHUMA; 2], 0, false, NENHUMA),
                 };
                 let linha = tabela.linha(ti);
                 let (mut fx, mut fy, mut fz) = (0.0f32, 0.0f32, 0.0f32);
@@ -234,16 +239,34 @@ pub fn passo(m: &mut Mundo) {
                                 let cel = q.amb.celula(xl, yl, zl);
                                 let nc = q.tab.num_celulas;
                                 let nl_j = onl[j];
-                                // Formar ligação: as duas com vaga e ainda não
-                                // ligadas entre si. Outras reações: as duas soltas.
+                                let par_j = q.par[indices[j] as usize];
+                                let ligadas_ij =
+                                    lig_i[0] == indices[j] || lig_i[1] == indices[j];
+                                // Formar ligação: as duas com vaga, sem par e ainda
+                                // não ligadas entre si. Parear: as duas
+                                // sem par, ao menos uma numa cadeia. Outras
+                                // reações: as duas soltas.
+                                // (Pareadas a um molde, ligam pelo molde: ver
+                                // `Quimica::ligar_por_molde`.)
                                 let pode_ligar = vaga_i
                                     && nl_j < q.tab.valencia[ot[j] as usize]
-                                    && lig_i[0] != indices[j]
-                                    && lig_i[1] != indices[j];
-                                let pode_reagir = nl_i == 0 && nl_j == 0;
+                                    && !ligadas_ij
+                                    && par_i == NENHUMA
+                                    && par_j == NENHUMA;
+                                let pode_parear = par_i == NENHUMA
+                                    && par_j == NENHUMA
+                                    && (nl_i > 0 || nl_j > 0)
+                                    && !ligadas_ij;
+                                let pode_reagir = nl_i == 0
+                                    && nl_j == 0
+                                    && par_i == NENHUMA
+                                    && par_j == NENHUMA;
                                 let mut acum = 0.0;
                                 for &r in q.tab.do_par(ti, ot[j]) {
-                                    let ok = if q.tab.e_ligacao[r as usize] {
+                                    let reacao = &q.tab.reacoes[r as usize];
+                                    let ok = if reacao.pareia {
+                                        pode_parear
+                                    } else if q.tab.e_ligacao[r as usize] {
                                         pode_ligar
                                     } else {
                                         pode_reagir
@@ -311,6 +334,20 @@ pub fn passo(m: &mut Mundo) {
                             }
                         }
                     }
+                }
+                // Par de bases: mola fraca até as duas encostarem.
+                if par_i != NENHUMA
+                    && let Some(q) = q
+                    && let Some(tp) = &q.tab.par
+                {
+                    let b = par_i as usize;
+                    let [dx, dy, dz] = espaco.vetor3([xi, yi, zi], [px[b], py[b], pz[b]]);
+                    let d = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-3);
+                    let r0 = q.tab.raio[ti as usize] + q.tab.raio[pt[b] as usize];
+                    let f = tp.mola * (d - r0).clamp(-r0, 2.0 * r0) / d;
+                    fx += dx * f;
+                    fy += dy * f;
+                    fz += dz * f;
                 }
                 *fx_k = fx;
                 *fy_k = fy;

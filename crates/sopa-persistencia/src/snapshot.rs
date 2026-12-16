@@ -15,6 +15,7 @@
 //!     6 = campo de energia da química: n u32, f32[n]                          [v2]
 //!     7 = ligações covalentes: n u32, [u32; 2][n] (u32::MAX = vaga livre)     [v3]
 //!     8 = profundidade (mundos 3D): n u32, z f32[n], vz f32[n]                [v4]
+//!     9 = pares de bases: n u32, u32[n] (u32::MAX = sem par)                  [v5]
 //! )
 //! ```
 //!
@@ -23,6 +24,9 @@
 //! Versão 3: acrescenta a seção 7 (ligações). Sem ela, não há ligações.
 //! Versão 4: acrescenta a seção 8 (z e vz) e a dimensão 3 no cabeçalho. Sem a
 //! seção, o mundo é 2D e z = 0.
+//! Versão 5: acrescenta a seção 9 (pares de bases) e as vagas fixas (5', 3')
+//! nas cadeias de RNA. Snapshots anteriores são lidos sem pares, e as cadeias
+//! de RNA ganham sentido pela ordem das vagas (depois de conferir o hash).
 //!
 //! Seções desconhecidas são ignoradas na leitura, então versões futuras podem
 //! acrescentar seções sem quebrar leitores antigos. Migrações entre versões do
@@ -42,6 +46,7 @@ const SECAO_QUIMICA: u16 = 5;
 const SECAO_ENERGIA: u16 = 6;
 const SECAO_LIGACOES: u16 = 7;
 const SECAO_PROFUNDIDADE: u16 = 8;
+const SECAO_PARES: u16 = 9;
 /// Nível de compressão zstd (rápido; snapshots acontecem com a simulação rodando).
 const NIVEL_ZSTD: i32 = 3;
 
@@ -124,6 +129,14 @@ pub fn codificar(m: &Mundo) -> Resultado<(Vec<u8>, [u8; 32])> {
             l.extend_from_slice(&v[1].to_le_bytes());
         }
         secao(&mut bruto, SECAO_LIGACOES, &l);
+        if q.par.iter().any(|&v| v != u32::MAX) {
+            let mut pr = Vec::with_capacity(4 + q.par.len() * 4);
+            pr.extend_from_slice(&(q.par.len() as u32).to_le_bytes());
+            q.par
+                .iter()
+                .for_each(|v| pr.extend_from_slice(&v.to_le_bytes()));
+            secao(&mut bruto, SECAO_PARES, &pr);
+        }
     }
 
     let comprimido = zstd::encode_all(&bruto[..], NIVEL_ZSTD)?;
@@ -214,6 +227,7 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
     let num_secoes = l.u16()?;
     let (mut config, mut regras, mut contadores, mut particulas) = (None, None, None, None);
     let (mut quimica, mut energia, mut ligacoes) = (None, None, None);
+    let mut pares: Option<Vec<u32>> = None;
     let mut profundidade: Option<(Vec<f32>, Vec<f32>)> = None;
     for _ in 0..num_secoes {
         let tipo = l.u16()?;
@@ -269,6 +283,11 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
                 let n = s.u32()? as usize;
                 profundidade = Some((s.vec_f32(n)?, s.vec_f32(n)?));
             }
+            SECAO_PARES => {
+                let mut s = Leitor { b: dados, o: 0 };
+                let n = s.u32()? as usize;
+                pares = Some(s.vec_u32(n)?);
+            }
             _ => {} // seção de versão futura: ignorada
         }
     }
@@ -303,16 +322,25 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
                 "ligações e partículas com tamanhos diferentes".into(),
             ));
         }
-        m.quimica = Some(Box::new(Quimica::nova(
-            estado,
-            energia.unwrap_or_default(),
-            lig,
-        )));
+        let mut q = Quimica::nova(estado, energia.unwrap_or_default(), lig);
+        if let Some(par) = pares {
+            if par.len() != m.p.len() {
+                return Err(Erro::Snapshot(
+                    "pares e partículas com tamanhos diferentes".into(),
+                ));
+            }
+            q.par = par;
+        }
+        m.quimica = Some(Box::new(q));
     }
     if m.hash() != cab.hash_estado {
         return Err(Erro::Snapshot(
             "hash do estado não confere (arquivo corrompido?)".into(),
         ));
+    }
+    // Cadeias de RNA de formatos anteriores ganham as vagas fixas (5', 3').
+    if let Some(q) = m.quimica.as_deref_mut() {
+        q.normalizar_direcao_com(&m.p.tipo);
     }
     Ok((cab, m))
 }

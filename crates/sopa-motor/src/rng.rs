@@ -21,6 +21,10 @@ pub mod canal {
     pub const SUMIDOURO: u64 = 8;
     /// Ruído browniano no eixo z (só em 3D).
     pub const BROWNIANO_Z: u64 = 9;
+    /// Soltura de pares de bases.
+    pub const PAREAMENTO: u64 = 10;
+    /// Ligação guiada por molde.
+    pub const LIGACAO_MOLDE: u64 = 11;
 }
 
 #[inline(always)]

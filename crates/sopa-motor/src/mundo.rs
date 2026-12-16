@@ -223,6 +223,7 @@ impl Mundo {
             contagem_reacoes: vec![0; cfg.reacoes.len()],
             contagem_ligacoes: vec![[0, 0]; cfg.ligacoes.len()],
             ultimo_raio: None,
+            pareamento: Default::default(),
             config: cfg,
         };
         let mut q = Quimica::nova(estado, Vec::new(), Vec::new());
@@ -287,6 +288,7 @@ impl Mundo {
             }
         }
         q.lig = lig;
+        q.normalizar_direcao_com(&p.tipo);
         q.estado.balanco.massa_inicial = q.massa_particulas(&p);
         let n = p.len() as u32;
         let mut m = Self::de_partes(config, regras, 0, n, 0, p);

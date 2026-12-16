@@ -156,6 +156,10 @@ massa = 136.114  # C5H4N4O
 nome = "xantina"
 massa = 152.113  # C5H4N4O2
 
+[[subproduto]]
+nome = "acido_formico"
+massa = 46.025  # HCOOH, da hidrólise da formamida
+
 
 # ============================================================================
 # Espécies. massa em Da (calculada da fórmula); carga em pH neutro;
@@ -228,6 +232,17 @@ hidrofobicidade = -0.2
 raio = 1.0
 fase = "ambos"
 justificativa = "Cianeto de hidrogênio, principal produto das descargas elétricas e base da química das purinas."
+
+[[especie]]
+nome = "formamida"
+rotulo = "formamida"
+grupo = "intermediario"
+massa = 45.041  # HCONH2
+carga = 0.0
+hidrofobicidade = -0.7
+raio = 1.2
+fase = "dissolvido"
+justificativa = "Formamida, hidrólise lenta do HCN na água. Evapora mais devagar que a água, então se concentra nas poças que secam; aquecida sobre minerais, forma purinas (Saladino)."
 
 [[especie]]
 nome = "formaldeido"
@@ -1547,6 +1562,82 @@ justificativa = "Como AMP."
 # de condensação libera água; quebrar (hidrólise) consome água.
 # ============================================================================
 
+[[reacao]]
+nome = "hidrolise_hcn"
+reagentes = ["HCN"]
+produtos = ["formamida"]
+subprodutos = { H2O = -1 }
+energia_ativacao = 70.0
+delta_energia = 0.0
+probabilidade = 2e-4
+zonas = { atmosfera = 0.0 }
+expoente_agua = 1.0
+justificativa = "HCN + H2O dá formamida; lenta, precisa de água livre (etapa 3)."
+
+[[reacao]]
+nome = "hidrolise_formamida"
+reagentes = ["formamida"]
+produtos = ["NH3"]
+subprodutos = { acido_formico = 1, H2O = -1 }
+energia_ativacao = 80.0
+delta_energia = 0.0
+probabilidade = 2e-5
+zonas = { atmosfera = 0.0 }
+expoente_agua = 1.0
+justificativa = "Formamida + H2O dá ácido fórmico e amônia; bem mais lenta que a formação, então a formamida se acumula."
+
+[[reacao]]
+nome = "formamida_dimero"
+reagentes = ["formamida", "formamida"]
+produtos = ["iminoacetonitrila"]
+subprodutos = { H2O = 2 }
+energia_ativacao = 60.0
+delta_energia = 0.0
+probabilidade = 0.02
+catalisadores = { Mg = 3.0 }
+zonas = { poca = 1.0, argila = 1.0, oceano = 0.0, fonte = 0.0, atmosfera = 0.0 }
+expoente_agua = -2.0
+justificativa = "Na formamida quente e concentrada sobre minerais (poças que secam, argila), ela se condensa e perde água (Saladino e Di Mauro). Desidratação: favorecida na secagem (expoente -2). Não acontece em água aberta."
+
+[[reacao]]
+nome = "formamida_trimero"
+reagentes = ["iminoacetonitrila", "formamida"]
+produtos = ["aminomalononitrila"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 50.0
+delta_energia = 0.0
+probabilidade = 0.05
+catalisadores = { Mg = 3.0 }
+zonas = { poca = 1.0, argila = 1.0, oceano = 0.0, fonte = 0.0, atmosfera = 0.0 }
+expoente_agua = -2.0
+justificativa = "Mais uma formamida, mesma desidratação: o mesmo intermediário da rota do HCN."
+
+[[reacao]]
+nome = "formamida_tetramero"
+reagentes = ["aminomalononitrila", "formamida"]
+produtos = ["DAMN"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 50.0
+delta_energia = 0.0
+probabilidade = 0.05
+catalisadores = { Mg = 3.0 }
+zonas = { poca = 1.0, argila = 1.0, oceano = 0.0, fonte = 0.0, atmosfera = 0.0 }
+expoente_agua = -2.0
+justificativa = "Chega ao DAMN; o UV das poças rasas o converte em AICN (reação já existente)."
+
+[[reacao]]
+nome = "formamida_adenina"
+reagentes = ["AICN", "formamida"]
+produtos = ["adenina"]
+subprodutos = { H2O = 1 }
+energia_ativacao = 50.0
+delta_energia = 0.0
+probabilidade = 0.05
+catalisadores = { Mg = 3.0 }
+zonas = { poca = 1.0, argila = 1.0, oceano = 0.0, fonte = 0.0, atmosfera = 0.0 }
+expoente_agua = -2.0
+justificativa = "AICN + formamida fecha o anel da adenina; a guanina vem do AICA + ureia (reação já existente). Sem esta rota quase não havia purinas, e sem A e G o RNA não se copia."
+
 [[ligacao]]
 nome = "carbono_carbono"
 especies = ["carboxila", "cauda", "cauda_ponta"]
@@ -1563,6 +1654,8 @@ nome = "fosfodiester"
 especies = ["AMP", "GMP", "CMP", "UMP"]
 subprodutos = { H2O = 1 }
 mola = 30.0
+# Liga o 3' de um nucleotídeo ao 5' do seguinte: a fita tem sentido 5'→3'.
+dirigida = true
 justificativa = "Liga o fosfato de um nucleotídeo à ribose do seguinte: é a espinha do RNA. Cada ligação libera uma água (condensação), então é difícil em água livre e favorecida na secagem."
 
 [ligacao.formacao]
@@ -1613,6 +1706,30 @@ justificativa = "Ácido decanoico: curto o bastante para se formar por síntese 
 # ============================================================================
 # Fontes contínuas (partículas por tick) e escapes.
 # ============================================================================
+
+[[injecao]]
+especie = "AMP"
+zona = "poca"
+taxa = 0.01
+justificativa = "Nucleotídeos ativados que chegam às poças (etapa 3). Representam a ativação e a fosforilação nos ciclos de seca e molha, que o modelo não detalha (imidazolídeos, como nos experimentos de Ferris e de Szostak). Sem esse suprimento, os 20 a 40 nucleotídeos do mundo se esgotariam numa cópia e não haveria competição. Zero desliga."
+
+[[injecao]]
+especie = "GMP"
+zona = "poca"
+taxa = 0.01
+justificativa = "Como AMP: as quatro letras em proporção igual."
+
+[[injecao]]
+especie = "CMP"
+zona = "poca"
+taxa = 0.01
+justificativa = "Como AMP."
+
+[[injecao]]
+especie = "UMP"
+zona = "poca"
+taxa = 0.01
+justificativa = "Como AMP."
 
 [[injecao]]
 especie = "CH4"
@@ -1765,3 +1882,34 @@ zona = "poca"
 especie = "Fe"
 quantidade = 200
 zona = "fonte"
+
+# Pareamento de bases e cópia por molde (etapa 3).
+[pareamento]
+bases = { AMP = "A", GMP = "G", CMP = "C", UMP = "U" }
+# Estabilidade de cada par (adimensional; a chance de soltar cai com exp(-estabilidade)).
+# G–C tem três pontes de hidrogênio, A–U duas; G–U (wobble) é instável e é a
+# principal fonte de erro de cópia. Outros pares quase não se formam.
+estabilidade = { GC = 3.0, AU = 2.0, GU = 1.0 }
+outros = 0.3
+# Chance de formar o par G–C por tick de contato; os outros escalam com a estabilidade.
+# Pelo menos um dos dois precisa estar numa cadeia (dois monômeros soltos não ficam pareados).
+probabilidade = 0.3
+# Chance base de soltar por tick, antes de exp(-estabilidade): um G–C isolado dura
+# ~40 ticks; um G–C empilhado dos dois lados, com Mg, dura milhares.
+quebra = 0.5
+# Separação pelo calor (Arrhenius): perto das fontes (370 K) as duplas soltam
+# ~100x mais rápido que a 298 K. É o ciclo térmico que separa as fitas.
+energia_ativacao = 60.0
+# Cada vizinho do molde também pareado soma estabilidade (empilhamento de bases).
+empilhamento = 2.0
+# Mg2+ blinda os fosfatos e estabiliza a dupla.
+estabilizadores = { Mg = 0.5 }
+mola = 15.0
+# A poça rasa esquenta até 30 K quando seca ao sol: as duplas se separam no seco.
+aquecimento_secagem = 30.0
+# Dois nucleotídeos pareados em posições vizinhas de um molde se ligam 20x mais
+# fácil: o molde os segura alinhados (cópia não enzimática, Orgel; Szostak).
+# A chance cai com o quadrado da qualidade de cada par: um mau pareamento trava
+# a ligação, e é isso que dá fidelidade (~8% de erro por letra) sem enzima.
+fator_molde = 20.0
+justificativa = "Pareamento de Watson–Crick, empilhamento e separação térmica, simplificados. A cópia por molde sem enzimas é real, mas lenta e propensa a erro; aqui as taxas são comprimidas e o erro sai da competição entre pares certos e errados, não de um sorteio à parte."
