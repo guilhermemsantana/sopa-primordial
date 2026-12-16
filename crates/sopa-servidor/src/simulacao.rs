@@ -173,6 +173,17 @@ impl Sim {
     fn publicar_frame(&mut self) {
         self.seq_frame = self.seq_frame.wrapping_add(1);
         let m = &self.mundo;
+        // Ligações covalentes (cada uma uma vez, pela ponta de menor índice).
+        let mut ligacoes = Vec::new();
+        if let Some(q) = &m.quimica {
+            for (i, l) in q.lig.iter().enumerate().take(m.p.len()) {
+                for &j in l {
+                    if j != sopa_motor::quimica::ligacoes::NENHUMA && j as usize > i {
+                        ligacoes.push([i as u32, j]);
+                    }
+                }
+            }
+        }
         let cab = frame::Cabecalho {
             flags: 0,
             seq: self.seq_frame,
@@ -195,6 +206,7 @@ impl Sim {
                 } else {
                     ENERGIA_BRILHO_MAX
                 },
+                ligacoes: &ligacoes,
             },
         );
         self.saidas

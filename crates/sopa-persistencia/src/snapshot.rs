@@ -13,11 +13,13 @@
 //!         id u32[n], tipo u8[n], x, y, vx, vy, massa, energia f32[n], idade u32[n]
 //!     5 = estado da química (JSON: configuração, balanço de massa, contagens)  [v2]
 //!     6 = campo de energia da química: n u32, f32[n]                          [v2]
+//!     7 = ligações covalentes: n u32, [u32; 2][n] (u32::MAX = vaga livre)     [v3]
 //! )
 //! ```
 //!
 //! Versão 2: acrescenta as seções 5 e 6 (mundos químicos). Um snapshot v1 é
 //! lido como antes (modo livre), então não há migração a fazer.
+//! Versão 3: acrescenta a seção 7 (ligações). Sem ela, não há ligações.
 //!
 //! ```text
 //! ```
@@ -38,6 +40,7 @@ const SECAO_CONTADORES: u16 = 3;
 const SECAO_PARTICULAS: u16 = 4;
 const SECAO_QUIMICA: u16 = 5;
 const SECAO_ENERGIA: u16 = 6;
+const SECAO_LIGACOES: u16 = 7;
 /// Nível de compressão zstd (rápido; snapshots acontecem com a simulação rodando).
 const NIVEL_ZSTD: i32 = 3;
 
@@ -70,7 +73,7 @@ pub fn codificar(m: &Mundo) -> Resultado<(Vec<u8>, [u8; 32])> {
     bruto.extend_from_slice(vm);
     bruto.extend_from_slice(&m.tick.to_le_bytes());
     bruto.extend_from_slice(&hash);
-    let secoes: u16 = if m.quimica.is_some() { 6 } else { 4 };
+    let secoes: u16 = if m.quimica.is_some() { 7 } else { 4 };
     bruto.extend_from_slice(&secoes.to_le_bytes());
 
     secao(&mut bruto, SECAO_CONFIG, &serde_json::to_vec(&m.config)?);
@@ -103,6 +106,13 @@ pub fn codificar(m: &Mundo) -> Resultado<(Vec<u8>, [u8; 32])> {
             .iter()
             .for_each(|v| e.extend_from_slice(&v.to_le_bytes()));
         secao(&mut bruto, SECAO_ENERGIA, &e);
+        let mut l = Vec::with_capacity(4 + q.lig.len() * 8);
+        l.extend_from_slice(&(q.lig.len() as u32).to_le_bytes());
+        for v in &q.lig {
+            l.extend_from_slice(&v[0].to_le_bytes());
+            l.extend_from_slice(&v[1].to_le_bytes());
+        }
+        secao(&mut bruto, SECAO_LIGACOES, &l);
     }
 
     let comprimido = zstd::encode_all(&bruto[..], NIVEL_ZSTD)?;
@@ -192,7 +202,7 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
     }
     let num_secoes = l.u16()?;
     let (mut config, mut regras, mut contadores, mut particulas) = (None, None, None, None);
-    let (mut quimica, mut energia) = (None, None);
+    let (mut quimica, mut energia, mut ligacoes) = (None, None, None);
     for _ in 0..num_secoes {
         let tipo = l.u16()?;
         let tam = l.u64()? as usize;
@@ -234,6 +244,12 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
                 let n = s.u32()? as usize;
                 energia = Some(s.vec_f32(n)?);
             }
+            SECAO_LIGACOES => {
+                let mut s = Leitor { b: dados, o: 0 };
+                let n = s.u32()? as usize;
+                let v = s.vec_u32(2 * n)?;
+                ligacoes = Some(v.chunks_exact(2).map(|c| [c[0], c[1]]).collect::<Vec<_>>());
+            }
             _ => {} // seção de versão futura: ignorada
         }
     }
@@ -258,7 +274,17 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
             .config
             .validar()
             .map_err(|e| Erro::Snapshot(e.to_string()))?;
-        m.quimica = Some(Box::new(Quimica::nova(estado, energia.unwrap_or_default())));
+        let lig = ligacoes.unwrap_or_default();
+        if !lig.is_empty() && lig.len() != m.p.len() {
+            return Err(Erro::Snapshot(
+                "ligações e partículas com tamanhos diferentes".into(),
+            ));
+        }
+        m.quimica = Some(Box::new(Quimica::nova(
+            estado,
+            energia.unwrap_or_default(),
+            lig,
+        )));
     }
     if m.hash() != cab.hash_estado {
         return Err(Erro::Snapshot(
@@ -313,7 +339,13 @@ mod testes {
         }
         let (bytes, _) = codificar(&direto).unwrap();
         let (_, mut restaurado) = decodificar(&bytes).unwrap();
-        assert!(restaurado.quimica.is_some());
+        // Os ácidos graxos das fontes já trazem ligações: a seção 7 é exercitada.
+        let lig = &restaurado.quimica.as_ref().unwrap().lig;
+        assert!(
+            lig.iter()
+                .any(|l| l[0] != sopa_motor::quimica::ligacoes::NENHUMA)
+        );
+        assert_eq!(lig, &direto.quimica.as_ref().unwrap().lig);
         for _ in 0..300 {
             direto.passo();
             restaurado.passo();

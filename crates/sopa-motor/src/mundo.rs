@@ -191,20 +191,18 @@ impl Mundo {
         let estado = EstadoQuimica {
             balanco: Default::default(),
             contagem_reacoes: vec![0; cfg.reacoes.len()],
+            contagem_ligacoes: vec![[0, 0]; cfg.ligacoes.len()],
             ultimo_raio: None,
             config: cfg,
         };
-        let mut q = Quimica::nova(estado, Vec::new());
+        let mut q = Quimica::nova(estado, Vec::new(), Vec::new());
         let mut rng = Sequencial::new(config.semente ^ 0x0051_5549_4D49_4341); // "QUIMICA"
         let mut p = Particulas::default();
         let amb = &q.amb;
         let inercia = &q.tab.inercia;
+        let mut lig: Vec<[u32; 2]> = Vec::new();
         for ini in &q.estado.config.inicial {
-            let t = q
-                .estado
-                .config
-                .indice_especie(&ini.especie)
-                .expect("validado");
+            let molde = q.estado.config.molde(&ini.especie).expect("validado");
             let zona = quimica::ambiente::indice_zona(&ini.zona);
             let celulas: Vec<usize> = (0..amb.num_celulas())
                 .filter(|&c| zona.is_none_or(|z| amb.zona[c] == z))
@@ -218,17 +216,33 @@ impl Mundo {
             for _ in 0..ini.quantidade {
                 let c = celulas[rng.abaixo_de(celulas.len() as u32) as usize] as u32;
                 let (cx, cy) = (c % amb.colunas, c / amb.colunas);
-                p.id.push(p.id.len() as u32);
-                p.tipo.push(t);
-                p.x.push((cx as f32 + rng.uniforme()) * amb.tam_x);
-                p.y.push((cy as f32 + rng.uniforme()) * amb.tam_y);
-                p.vx.push(0.0);
-                p.vy.push(0.0);
-                p.massa.push(inercia[t as usize]);
-                p.energia.push(1.0);
-                p.idade.push(0);
+                let x0 = (cx as f32 + rng.uniforme()) * amb.tam_x;
+                let y0 = (cy as f32 + rng.uniforme()) * amb.tam_y;
+                let ang = core::f32::consts::TAU * rng.uniforme();
+                let (dx, dy) = (libm::cosf(ang), libm::sinf(ang));
+                let mut d = 0.0;
+                for (k, &t) in molde.iter().enumerate() {
+                    if k > 0 {
+                        d += q.tab.raio[molde[k - 1] as usize] + q.tab.raio[t as usize];
+                    }
+                    p.id.push(p.id.len() as u32);
+                    p.tipo.push(t);
+                    p.x.push((x0 + d * dx).clamp(0.0, config.largura));
+                    p.y.push((y0 + d * dy).clamp(0.0, config.altura));
+                    p.vx.push(0.0);
+                    p.vy.push(0.0);
+                    p.massa.push(inercia[t as usize]);
+                    p.energia.push(1.0);
+                    p.idade.push(0);
+                    lig.push([quimica::ligacoes::NENHUMA; 2]);
+                    if k > 0 {
+                        let n = lig.len();
+                        quimica::ligacoes::ligar(&mut lig, n - 2, n - 1);
+                    }
+                }
             }
         }
+        q.lig = lig;
         q.estado.balanco.massa_inicial = q.massa_particulas(&p);
         let n = p.len() as u32;
         let mut m = Self::de_partes(config, regras, 0, n, 0, p);
@@ -273,7 +287,7 @@ impl Mundo {
                 let q = self.quimica.as_ref().ok_or_else(|| {
                     ErroMundo::Invalido("injetar só existe no modo química".into())
                 })?;
-                if q.config().indice_especie(especie).is_none() {
+                if q.config().molde(especie).is_none() {
                     return Err(ErroMundo::Invalido(format!(
                         "espécie desconhecida: {especie}"
                     )));
@@ -323,12 +337,12 @@ impl Mundo {
         } = evento
             && let Some(q) = self.quimica.as_mut()
         {
-            let t = q.config().indice_especie(especie).expect("validado acima");
+            let molde = q.config().molde(especie).expect("validado acima");
             let (semente, tick) = (self.config.semente, self.tick);
             q.injetar(
                 &mut self.p,
                 &mut self.proximo_id,
-                t,
+                &molde,
                 *quantidade,
                 (*x, *y),
                 *raio,

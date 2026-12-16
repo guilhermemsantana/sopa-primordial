@@ -2,7 +2,7 @@
 
 import { useState } from 'preact/hooks';
 import type { InfoQuimica } from '../tipos/InfoQuimica';
-import { intervencao, metricas, serie } from '../estado/estado';
+import { intervencao, metricas, serie, type Ponto } from '../estado/estado';
 
 const NOME_GRUPO: Record<string, string> = {
   precursor: 'Precursores',
@@ -13,6 +13,16 @@ const NOME_GRUPO: Record<string, string> = {
   base: 'Bases',
   nucleosideo: 'Nucleosídeos',
   nucleotideo: 'Nucleotídeos',
+  lipidio: 'Lipídios',
+};
+/** Nome de cada tipo de ligação que forma polímero. */
+const NOME_POLIMERO: Record<string, string> = {
+  fosfodiester: 'RNA',
+  peptidica: 'Peptídeos',
+};
+const COR_POLIMERO: Record<string, string> = {
+  fosfodiester: 'rgb(255, 89, 140)',
+  peptidica: 'rgb(255, 153, 51)',
 };
 const NOME_ZONA: Record<string, string> = {
   atmosfera: 'Atmosfera',
@@ -22,6 +32,7 @@ const NOME_ZONA: Record<string, string> = {
   fonte: 'Fontes',
   uniforme: 'Bancada',
 };
+const ABREV_ZONA: Record<string, string> = { poca: 'poça', argila: 'argila', oceano: 'mar', uniforme: 'bancada' };
 /** Grupos que contam a história da fase 1 (gráficos e tabela de zonas). */
 const GRUPOS_CHAVE = ['aminoacido', 'acucar', 'base', 'nucleotideo', 'intermediario'];
 
@@ -34,12 +45,12 @@ function corGrupo(q: InfoQuimica, g: number) {
   return e ? rgb(e.cor) : '#888';
 }
 
-function Serie({ q, g }: { q: InfoQuimica; g: number }) {
+function Serie({ rotulo, cor, valor }: { rotulo: string; cor: string; valor: (p: Ponto) => number }) {
   const pontos = serie.value;
   const [foco, setFoco] = useState<number | null>(null);
   const L = 220;
   const A = 34;
-  const valores = pontos.map((p) => p.grupos[g] ?? 0);
+  const valores = pontos.map(valor);
   const max = Math.max(1, ...valores);
   const x = (i: number) => (pontos.length <= 1 ? L : (i / (pontos.length - 1)) * L);
   const y = (v: number) => A - 2 - (v / max) * (A - 4);
@@ -51,8 +62,8 @@ function Serie({ q, g }: { q: InfoQuimica; g: number }) {
     <div class="serie">
       <div class="serie-rotulo">
         <span>
-          <i style={{ background: corGrupo(q, g) }} />
-          {NOME_GRUPO[q.grupos[g]] ?? q.grupos[g]}
+          <i style={{ background: cor }} />
+          {rotulo}
         </span>
         <span class="valor">
           {numero.format(atual)}
@@ -71,7 +82,7 @@ function Serie({ q, g }: { q: InfoQuimica; g: number }) {
         onMouseLeave={() => setFoco(null)}
       >
         <line x1={0} y1={A - 1} x2={L} y2={A - 1} class="eixo" />
-        {valores.length > 1 && <polyline points={linha} fill="none" stroke={corGrupo(q, g)} stroke-width={2} stroke-linejoin="round" />}
+        {valores.length > 1 && <polyline points={linha} fill="none" stroke={cor} stroke-width={2} stroke-linejoin="round" />}
         {foco != null && <line x1={x(i)} y1={0} x2={x(i)} y2={A} class="cursor" />}
       </svg>
     </div>
@@ -84,6 +95,7 @@ export function PainelQuimica({ q }: { q: InfoQuimica }) {
   const zonas = q.zonas.nomes
     .map((nome, z) => ({ nome, z }))
     .filter(({ z }) => q.zonas.zona.includes(z));
+  const zonasCadeia = zonas.filter(({ nome }) => ['poca', 'argila', 'oceano', 'uniforme'].includes(nome));
   const [especie, setEspecie] = useState(q.especies.find((e) => e.nome === 'glicolaldeido')?.nome ?? q.especies[0].nome);
   const [quantidade, setQuantidade] = useState(100);
   const pendente = intervencao.value;
@@ -108,8 +120,59 @@ export function PainelQuimica({ q }: { q: InfoQuimica }) {
 
       <h3>Ao longo do tempo</h3>
       {chave.map((g) => (
-        <Serie key={g} q={q} g={g} />
+        <Serie key={g} rotulo={NOME_GRUPO[q.grupos[g]] ?? q.grupos[g]} cor={corGrupo(q, g)} valor={(p) => p.grupos[g] ?? 0} />
       ))}
+
+      {m && (m.polimeros.length > 0 || m.lipidios.lipidios > 0) && (
+        <>
+          <h3>Polímeros e lipídios</h3>
+          {m.polimeros.map((pol, k) => (
+            <Serie
+              key={pol.nome}
+              rotulo={`${NOME_POLIMERO[pol.nome] ?? pol.nome}: maior cadeia`}
+              cor={COR_POLIMERO[pol.nome] ?? '#ccc'}
+              valor={(p) => p.maiorCadeia[k] ?? 0}
+            />
+          ))}
+          {m.lipidios.lipidios > 0 && (
+            <Serie rotulo="Lipídios em agregados" cor={corGrupo(q, q.grupos.indexOf('lipidio'))} valor={(p) => p.lipidiosAgregados} />
+          )}
+          <table class="zonas cadeias">
+            <thead>
+              <tr>
+                <th />
+                <th title="Cadeias com 2 ou mais elos">cadeias</th>
+                <th title="Maior cadeia">maior</th>
+                {zonasCadeia.map(({ nome }) => (
+                  <th key={nome} title={`Cadeias com 8 ou mais elos em ${NOME_ZONA[nome] ?? nome}`}>
+                    {ABREV_ZONA[nome] ?? nome}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {m.polimeros.map((pol) => (
+                <tr key={pol.nome}>
+                  <td>{NOME_POLIMERO[pol.nome] ?? pol.nome}</td>
+                  <td>{numero.format(pol.cadeias)}</td>
+                  <td>{numero.format(pol.maior)}</td>
+                  {zonasCadeia.map(({ z }) => (
+                    <td key={z}>{numero.format(pol.longas_por_zona[z] ?? 0)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p class="nota">As colunas de zona contam cadeias com 8 ou mais elos.</p>
+          {m.lipidios.lipidios > 0 && (
+            <p class="nota">
+              {numero.format(m.lipidios.lipidios)} ácidos graxos, {numero.format(m.lipidios.agregados)} agregados (o maior
+              com {numero.format(m.lipidios.maior)}).
+              {m.lipidios.razao_cabeca_cauda > 1 && ' Caudas para dentro, cabeças para fora.'}
+            </p>
+          )}
+        </>
+      )}
 
       <h3>Onde estão</h3>
       <table class="zonas">
@@ -139,11 +202,22 @@ export function PainelQuimica({ q }: { q: InfoQuimica }) {
       <p class="nota">Fica registrada na cadeia como intervenção, nunca como algo que surgiu sozinho.</p>
       <div class="intervencao">
         <select value={especie} onChange={(e) => setEspecie((e.target as HTMLSelectElement).value)}>
-          {q.especies.map((e) => (
-            <option key={e.nome} value={e.nome}>
-              {e.rotulo}
-            </option>
-          ))}
+          <optgroup label="Espécies">
+            {q.especies.map((e) => (
+              <option key={e.nome} value={e.nome}>
+                {e.rotulo}
+              </option>
+            ))}
+          </optgroup>
+          {q.compostos.length > 0 && (
+            <optgroup label="Moléculas de várias partículas">
+              {q.compostos.map((c) => (
+                <option key={c.nome} value={c.nome}>
+                  {c.rotulo}
+                </option>
+              ))}
+            </optgroup>
+          )}
         </select>
         <input
           type="number"

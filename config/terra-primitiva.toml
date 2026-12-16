@@ -86,6 +86,9 @@ uv = 0.8
 agua = 0.4
 temperatura = 305.0
 uv = 0.1
+# Nucleotídeos se prendem às bordas da montmorilonita por pontes de Mg2+ com
+# o fosfato (Ferris); ficam lentos ali e se acumulam no sedimento.
+adsorcao = { nucleotideo = 0.6, nucleosideo = 0.5 }
 
 [ambiente.zonas.oceano]
 # Oceano arqueano morno; perto das fontes a temperatura sobe gradualmente.
@@ -408,6 +411,7 @@ carga = 0.0
 hidrofobicidade = -0.4
 raio = 1.3
 fase = "dissolvido"
+valencia = 2
 justificativa = "Aminoácido mais abundante nos experimentos de Miller–Urey; zwitterion de carga líquida zero."
 
 [[especie]]
@@ -419,6 +423,7 @@ carga = 0.0
 hidrofobicidade = 0.2
 raio = 1.4
 fase = "dissolvido"
+valencia = 2
 justificativa = "Segundo mais abundante em Miller–Urey; cadeia lateral metila, levemente hidrofóbica."
 
 [[especie]]
@@ -430,6 +435,7 @@ carga = 0.0
 hidrofobicidade = -0.6
 raio = 1.5
 fase = "dissolvido"
+valencia = 2
 justificativa = "Aminoácido polar (hidroxila); vem do glicolaldeído por Strecker."
 
 [[especie]]
@@ -617,6 +623,7 @@ carga = -2.0
 hidrofobicidade = -0.6
 raio = 2.4
 fase = "dissolvido"
+valencia = 2
 justificativa = "Nucleotídeo de adenina (base + açúcar + fosfato)."
 
 [[especie]]
@@ -628,6 +635,7 @@ carga = -2.0
 hidrofobicidade = -0.6
 raio = 2.4
 fase = "dissolvido"
+valencia = 2
 justificativa = "Nucleotídeo de guanina."
 
 [[especie]]
@@ -639,6 +647,7 @@ carga = -2.0
 hidrofobicidade = -0.6
 raio = 2.3
 fase = "dissolvido"
+valencia = 2
 justificativa = "Nucleotídeo de citosina; vem sobretudo da rota de Sutherland."
 
 [[especie]]
@@ -650,6 +659,7 @@ carga = -2.0
 hidrofobicidade = -0.6
 raio = 2.3
 fase = "dissolvido"
+valencia = 2
 justificativa = "Nucleotídeo de uracila; UV converte parte do CMP em UMP."
 
 [[especie]]
@@ -685,6 +695,50 @@ raio = 2.0
 fase = "dissolvido"
 justificativa = "Anidronucleosídeo: aminooxazolina + cianoacetileno; fosforilado vira CMP."
 
+
+# Lipídios: ácido decanoico (C10) como 3 partículas ligadas em linha, o
+# modelo grosseiro de Cooke–Deserno. Uma cabeça polar e duas contas de
+# cauda hidrofóbica; a forma (cabeça grande, cauda reta) é o que faz as
+# caudas se esconderem da água e se juntarem em micelas e bicamadas.
+[[especie]]
+nome = "carboxila"
+rotulo = "cabeça de ácido graxo"
+grupo = "lipidio"
+massa = 59.044  # C2H3O2
+carga = -0.5
+hidrofobicidade = -1.0
+raio = 1.4
+fase = "dissolvido"
+valencia = 1
+cor = "#6fd3c4"
+justificativa = "Cabeça –CH2–COOH do ácido decanoico. Perto do pKa aparente na membrana (~7), metade está ionizada (carga média -0,5): a mistura ácido/sabão é o que estabiliza vesículas de ácido graxo (Hargreaves e Deamer 1978)."
+
+[[especie]]
+nome = "cauda"
+rotulo = "cauda de ácido graxo"
+grupo = "lipidio"
+massa = 56.107  # C4H8
+carga = 0.0
+hidrofobicidade = 1.0
+raio = 1.3
+fase = "dissolvido"
+valencia = 2
+rigidez = 4.0
+cor = "#efe2b0"
+justificativa = "Quatro carbonos de cadeia (–CH2–)4, apolar. A rigidez imita a cadeia estendida: sem ela a molécula dobra e não forma bicamada (Cooke, Kremer e Deserno 2005)."
+
+[[especie]]
+nome = "cauda_ponta"
+rotulo = "ponta da cauda"
+grupo = "lipidio"
+massa = 57.115  # C4H9
+carga = 0.0
+hidrofobicidade = 1.0
+raio = 1.3
+fase = "dissolvido"
+valencia = 1
+cor = "#d9c88a"
+justificativa = "Últimos quatro carbonos, terminando em –CH3. Cabeça + cauda + ponta = C10H20O2 (172,27 Da), o ácido decanoico."
 
 # ============================================================================
 # Reações. Probabilidade por tick a 25 °C (por par em contato, ou por
@@ -1254,7 +1308,7 @@ produtos = ["citidina"]
 subprodutos = { H2O = 1 }
 energia_ativacao = 60.0
 delta_energia = 3.0
-probabilidade = 5e-4
+probabilidade = 3e-3
 catalisadores = { Mg = 5.0 }
 zonas = { poca = 3.0, argila = 2.0, atmosfera = 0.0 }
 expoente_agua = -4.0
@@ -1267,7 +1321,7 @@ produtos = ["uridina"]
 subprodutos = { H2O = 1 }
 energia_ativacao = 60.0
 delta_energia = 3.0
-probabilidade = 5e-4
+probabilidade = 3e-3
 catalisadores = { Mg = 5.0 }
 zonas = { poca = 3.0, argila = 2.0, atmosfera = 0.0 }
 expoente_agua = -4.0
@@ -1485,6 +1539,75 @@ justificativa = "Como AMP."
 
 
 # ============================================================================
+# Ligações covalentes e compostos. Uma ligação junta duas partículas com uma
+# mola; a molécula vira uma cadeia (polímero ou lipídio). Formar uma ligação
+# de condensação libera água; quebrar (hidrólise) consome água.
+# ============================================================================
+
+[[ligacao]]
+nome = "carbono_carbono"
+especies = ["carboxila", "cauda", "cauda_ponta"]
+mola = 30.0
+justificativa = "Ligação C–C da cadeia do ácido graxo. Não se forma aqui (o ácido graxo chega pronto das fontes) e é estável na escala de tempo simulada."
+
+[ligacao.quebra]
+probabilidade = 0.0
+energia_ativacao = 0.0
+justificativa = "C–C não hidrolisa em água; a degradação de lipídios entra pelo sumidouro."
+
+[[ligacao]]
+nome = "fosfodiester"
+especies = ["AMP", "GMP", "CMP", "UMP"]
+subprodutos = { H2O = 1 }
+mola = 30.0
+justificativa = "Liga o fosfato de um nucleotídeo à ribose do seguinte: é a espinha do RNA. Cada ligação libera uma água (condensação), então é difícil em água livre e favorecida na secagem."
+
+[ligacao.formacao]
+probabilidade = 5e-4
+energia_ativacao = 50.0
+delta_energia = 0.5
+expoente_agua = -4.0
+zonas = { argila = 10.0, atmosfera = 0.0 }
+catalisadores = { Mg = 3.0 }
+justificativa = "Na argila (montmorilonita), nucleotídeos ativados formam cadeias de 10 a 50 elos (Ferris 1996); em poças, ciclos de secagem também alongam cadeias (Deamer). Em água livre a condensação é desfavorável (a água empurra o equilíbrio para a hidrólise): o expoente -4 da água faz a taxa cair mais de 100 vezes entre a poça seca e o mar. Mg2+ ajuda a posicionar o fosfato."
+
+[ligacao.quebra]
+probabilidade = 3e-5
+energia_ativacao = 80.0
+expoente_agua = 3.0
+zonas = { argila = 0.3, atmosfera = 0.0 }
+justificativa = "A hidrólise do RNA precisa de água e acelera com o calor; adsorvido na argila, o RNA fica protegido (Franchi e Gallori 2005)."
+
+[[ligacao]]
+nome = "peptidica"
+especies = ["glicina", "alanina", "serina"]
+subprodutos = { H2O = 1 }
+mola = 30.0
+justificativa = "Liga o carboxila de um aminoácido ao amino do seguinte: é a espinha de um peptídeo. Também é uma condensação."
+
+[ligacao.formacao]
+probabilidade = 2.5e-4
+energia_ativacao = 55.0
+delta_energia = 0.5
+expoente_agua = -4.0
+zonas = { argila = 5.0, atmosfera = 0.0 }
+justificativa = "Ciclos de secagem e molhagem formam peptídeos (Forsythe et al. 2015) e argilas catalisam a ligação (Bujdák e Rode); em água livre ela quase não se forma."
+
+[ligacao.quebra]
+probabilidade = 2e-5
+energia_ativacao = 85.0
+expoente_agua = 3.0
+zonas = { argila = 0.3, atmosfera = 0.0 }
+justificativa = "A ligação peptídica é bem mais estável que a do RNA (meia-vida de anos contra dias em água neutra), mas também hidrolisa no calor."
+
+[[composto]]
+nome = "acido_graxo"
+rotulo = "ácido graxo (C10)"
+contas = ["carboxila", "cauda", "cauda_ponta"]
+justificativa = "Ácido decanoico: curto o bastante para se formar por síntese do tipo Fischer–Tropsch nas fontes (McCollom 1999) e longo o bastante para formar vesículas (Apel, Deamer e Mautner 2002)."
+
+
+# ============================================================================
 # Fontes contínuas (partículas por tick) e escapes.
 # ============================================================================
 
@@ -1529,6 +1652,36 @@ especie = "fosfato"
 zona = "poca"
 taxa = 0.005
 justificativa = "Schreibersita de meteoritos libera fosfato reativo nas poças (Pasek)."
+
+[[injecao]]
+especie = "acido_graxo"
+zona = "fonte"
+taxa = 0.01
+justificativa = "Síntese do tipo Fischer–Tropsch: CO e H2 sobre minerais de ferro e níquel nas fontes formam ácidos graxos (McCollom, Ritter e Simoneit 1999). É uma cadeia longa de passos; entra aqui como fonte."
+
+[[injecao]]
+especie = "acido_graxo"
+zona = "poca"
+taxa = 0.002
+justificativa = "Meteoritos carbonáceos (como Murchison) trazem ácidos monocarboxílicos que formam vesículas (Deamer 1985)."
+
+[[sumidouro]]
+especie = "carboxila"
+zona = "oceano"
+probabilidade = 4e-5
+justificativa = "Ácidos graxos se precipitam com Ca2+/Mg2+ e sedimentam no fundo do oceano aberto; sem isso, eles só se acumulariam."
+
+[[sumidouro]]
+especie = "carboxila"
+zona = "poca"
+probabilidade = 1e-5
+justificativa = "Nas poças, parte dos ácidos graxos fica presa nas crostas minerais quando a água seca."
+
+[[sumidouro]]
+especie = "carboxila"
+zona = "fonte"
+probabilidade = 4e-5
+justificativa = "Perto das fontes, os ácidos graxos também se precipitam com o ferro e os carbonatos das chaminés."
 
 [[escape]]
 especie = "H2"

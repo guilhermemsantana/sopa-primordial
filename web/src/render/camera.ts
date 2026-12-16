@@ -9,6 +9,8 @@ export class Camera {
   cy = 0;
   ppu = 1;
   private alvo = { cx: 0, cy: 0, ppu: 1 };
+  /** `ppu` do enquadramento (zoom 1): base para encolher as bolinhas no zoom. */
+  ppuBase = 1;
   /** Tamanho do mundo e em que eixos ele dá a volta. */
   private mundo = { w: 1, h: 1, toroX: true, toroY: true };
 
@@ -31,6 +33,7 @@ export class Camera {
           ? (alturaTela / h) * 0.92
           : Math.min(larguraTela / w, alturaTela / h) * 0.95;
     this.alvo = { cx: w / 2, cy: h / 2, ppu };
+    this.ppuBase = ppu;
     if (imediato) Object.assign(this, this.alvo);
   }
 

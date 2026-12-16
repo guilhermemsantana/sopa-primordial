@@ -8,6 +8,8 @@
 export const MAGIA = 0x53;
 export const VERSAO_FRAME = 1;
 export const TAM_CABECALHO = 32;
+/** O frame traz a lista de ligações covalentes depois do corpo. */
+export const FLAG_LIGACOES = 1;
 
 export interface Frame {
   seq: number;
@@ -22,6 +24,8 @@ export interface Frame {
   tipo: Uint8Array;
   /** Energia quantizada 0..255 (brilho). */
   energia: Uint8Array;
+  /** Ligações: pares (a, b) de índices de partículas, achatados. */
+  ligacoes: Uint32Array;
 }
 
 export function decodificarFrame(buf: ArrayBuffer): Frame {
@@ -40,6 +44,16 @@ export function decodificarFrame(buf: ArrayBuffer): Frame {
   const tipo = new Uint8Array(buf, o, n);
   o += n;
   const energia = new Uint8Array(buf, o, n);
+  o += n;
+  let ligacoes = new Uint32Array(0);
+  if (dv.getUint16(2, true) & FLAG_LIGACOES) {
+    if (buf.byteLength < o + 4) throw new Error('frame truncado');
+    const m = dv.getUint32(o, true);
+    o += 4;
+    if (buf.byteLength < o + 8 * m) throw new Error('frame truncado');
+    // Cópia: o deslocamento pode não ser múltiplo de 4.
+    ligacoes = new Uint32Array(buf.slice(o, o + 8 * m));
+  }
   return {
     seq: dv.getUint32(4, true),
     // Ticks cabem com folga em 2^53 (seriam milhões de anos a 30 ticks/s).
@@ -52,5 +66,6 @@ export function decodificarFrame(buf: ArrayBuffer): Frame {
     y,
     tipo,
     energia,
+    ligacoes,
   };
 }

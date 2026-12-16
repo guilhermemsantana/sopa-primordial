@@ -3,6 +3,9 @@
 //! ```sh
 //! cargo run --release -p sopa-motor --example quimica -- config/terra-primitiva.toml 18000 1000
 //! ```
+//!
+//! Intervenção opcional (como o botão Injetar), por variável de ambiente:
+//! `INJETAR=especie,quantidade,x,y,raio,tick` (ex.: `INJETAR=CMP,300,200,280,60,1000`).
 
 use std::time::Instant;
 
@@ -27,7 +30,32 @@ fn main() {
     println!("{} partículas, grupos: {:?}", m.num_vivas(), grupos);
     let inicio = Instant::now();
     let mut ultimo = Instant::now();
+    let injetar: Option<(String, u32, f32, f32, f32, u64)> =
+        std::env::var("INJETAR").ok().map(|v| {
+            let c: Vec<&str> = v.split(',').collect();
+            (
+                c[0].to_string(),
+                c[1].parse().unwrap(),
+                c[2].parse().unwrap(),
+                c[3].parse().unwrap(),
+                c[4].parse().unwrap(),
+                c[5].parse().unwrap(),
+            )
+        });
     while m.tick < ticks {
+        if let Some((e, q, x, y, r, t)) = &injetar
+            && m.tick == *t
+        {
+            m.aplicar(&sopa_motor::Evento::Injetar {
+                especie: e.clone(),
+                quantidade: *q,
+                x: *x,
+                y: *y,
+                raio: *r,
+            })
+            .expect("injetar");
+            println!("(intervenção: {q} {e} em ({x}, {y}) no tick {t})");
+        }
         m.passo();
         if m.tick.is_multiple_of(a_cada) {
             let ms = ultimo.elapsed().as_secs_f64() * 1000.0 / a_cada as f64;
@@ -37,6 +65,42 @@ fn main() {
                 "\n== tick {} | vivas {} | {:.2} ms/tick | maior {:.0} Da | erro de massa {:.3e} | energia {:.0}",
                 m.tick, mt.vivas, ms, mt.maior_massa, mt.erro_massa, mt.energia_total
             );
+            for pol in &mt.polimeros {
+                println!(
+                    "  {}: {} cadeias, {} elos presos, maior {}, longas ({}+) por zona {:?}, hist {:?}",
+                    pol.nome,
+                    pol.cadeias,
+                    pol.em_cadeias,
+                    pol.maior,
+                    metricas::LONGA,
+                    pol.longas_por_zona,
+                    &pol.histograma[2..12]
+                );
+            }
+            println!(
+                "  lipídios {}: {} agregados, maior {}, {:.0}% agregados | ligações {:?}",
+                mt.lipidios.lipidios,
+                mt.lipidios.agregados,
+                mt.lipidios.maior,
+                100.0 * mt.lipidios.fracao_agregada,
+                mt.ligacoes
+            );
+            {
+                let q = m.quimica.as_ref().unwrap();
+                let mut soma = vec![(0.0f64, 0u32); ZONAS.len()];
+                for (c, &e) in q.energia.iter().enumerate() {
+                    let z = q.amb.zona[c] as usize;
+                    soma[z].0 += e as f64;
+                    soma[z].1 += 1;
+                }
+                let s: Vec<String> = soma
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| v.1 > 0)
+                    .map(|(z, v)| format!("{} {:.2}", ZONAS[z], v.0 / v.1 as f64))
+                    .collect();
+                println!("  energia média por célula: {}", s.join(", "));
+            }
             for (z, linha) in mt.por_zona.iter().enumerate() {
                 if linha.iter().all(|&v| v == 0) {
                     continue;

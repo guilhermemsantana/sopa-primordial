@@ -4,7 +4,10 @@ use sopa_motor::Mundo;
 use sopa_motor::quimica::Quimica;
 use sopa_motor::quimica::config::ZONAS;
 
-use crate::mensagens::{InfoEspecie, InfoQuimica, InfoRaio, InfoZonas, Metricas};
+use crate::mensagens::{
+    InfoComposto, InfoEspecie, InfoQuimica, InfoRaio, InfoZonas, MetricaLipidios, MetricaPolimero,
+    Metricas,
+};
 
 /// Cor-base de cada grupo (RGB). Espécies do mesmo grupo variam o brilho.
 fn cor_grupo(grupo: &str) -> [f32; 3] {
@@ -18,6 +21,7 @@ fn cor_grupo(grupo: &str) -> [f32; 3] {
         "base" => [0.25, 0.85, 0.95],
         "nucleosideo" => [0.30, 0.90, 0.60],
         "nucleotideo" => [1.00, 0.35, 0.55],
+        "lipidio" => [0.92, 0.86, 0.62],
         _ => [0.70, 0.70, 0.70],
     }
 }
@@ -74,6 +78,16 @@ pub fn info(q: &Quimica) -> InfoQuimica {
             superficie: q.amb.superficie,
         },
         reacoes: cfg.reacoes.iter().map(|r| r.nome.clone()).collect(),
+        ligacoes: cfg.ligacoes.iter().map(|l| l.nome.clone()).collect(),
+        compostos: cfg
+            .compostos
+            .iter()
+            .map(|c| InfoComposto {
+                nome: c.nome.clone(),
+                rotulo: c.rotulo.clone(),
+                justificativa: c.justificativa.clone(),
+            })
+            .collect(),
     }
 }
 
@@ -88,6 +102,26 @@ pub fn metricas(m: &Mundo) -> Option<Metricas> {
         reacoes: mt.reacoes,
         erro_massa: mt.erro_massa,
         energia_total: mt.energia_total,
+        polimeros: mt
+            .polimeros
+            .into_iter()
+            .map(|p| MetricaPolimero {
+                nome: p.nome,
+                cadeias: p.cadeias,
+                em_cadeias: p.em_cadeias,
+                maior: p.maior,
+                longas_por_zona: p.longas_por_zona,
+                histograma: p.histograma,
+            })
+            .collect(),
+        lipidios: MetricaLipidios {
+            lipidios: mt.lipidios.lipidios,
+            agregados: mt.lipidios.agregados,
+            maior: mt.lipidios.maior,
+            fracao_agregada: mt.lipidios.fracao_agregada,
+            razao_cabeca_cauda: mt.lipidios.razao_cabeca_cauda,
+        },
+        ligacoes: mt.ligacoes,
     })
 }
 
