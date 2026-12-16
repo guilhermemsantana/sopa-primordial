@@ -1496,10 +1496,10 @@ produtos = ["adenosina", "fosfato"]
 subprodutos = { H2O = -1 }
 energia_ativacao = 90.0
 delta_energia = 0.0
-probabilidade = 2e-5
+probabilidade = 5e-6
 zonas = { atmosfera = 0.0 }
 expoente_agua = 3.0
-justificativa = "Ligação fosfoéster hidrolisa em água; Mg²⁺ não protege aqui."
+justificativa = "O fosfoéster do monofosfato hidrolisa devagar em água (meia-vida de anos sem catalisador), bem mais devagar que a espinha do RNA; acelera no calor."
 
 [[reacao]]
 nome = "hidrolise_gmp"
@@ -1508,7 +1508,7 @@ produtos = ["guanosina", "fosfato"]
 subprodutos = { H2O = -1 }
 energia_ativacao = 90.0
 delta_energia = 0.0
-probabilidade = 2e-5
+probabilidade = 5e-6
 zonas = { atmosfera = 0.0 }
 expoente_agua = 3.0
 justificativa = "Como AMP."
@@ -1520,7 +1520,7 @@ produtos = ["citidina", "fosfato"]
 subprodutos = { H2O = -1 }
 energia_ativacao = 90.0
 delta_energia = 0.0
-probabilidade = 2e-5
+probabilidade = 5e-6
 zonas = { atmosfera = 0.0 }
 expoente_agua = 3.0
 justificativa = "Como AMP."
@@ -1532,7 +1532,7 @@ produtos = ["uridina", "fosfato"]
 subprodutos = { H2O = -1 }
 energia_ativacao = 90.0
 delta_energia = 0.0
-probabilidade = 2e-5
+probabilidade = 5e-6
 zonas = { atmosfera = 0.0 }
 expoente_agua = 3.0
 justificativa = "Como AMP."
