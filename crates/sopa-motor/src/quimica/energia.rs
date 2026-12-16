@@ -59,7 +59,7 @@ pub fn atualizar(
                 let py = (cy as f32 + 0.5) * amb.tam_y;
                 let dx = {
                     let d = (px - x).abs();
-                    d.min(largura - d)
+                    if amb.envolve_x { d.min(largura - d) } else { d }
                 };
                 let dy = py - y;
                 if dx * dx + dy * dy <= alcance2 {
@@ -77,7 +77,8 @@ pub fn atualizar(
         raio = Some(Raio { tick, x, y });
     }
 
-    // Difusão explícita: x dá a volta, y tem paredes. Ordem fixa de soma.
+    // Difusão explícita: y tem paredes; x dá a volta só no modo uniforme.
+    // Ordem fixa de soma.
     if cfg.difusao > 0.0 {
         temp.clear();
         temp.extend_from_slice(e);
@@ -85,9 +86,13 @@ pub fn atualizar(
         for cy in 0..lins {
             for cx in 0..cols {
                 let c = cy * cols + cx;
-                let esq = cy * cols + (cx + cols - 1) % cols;
-                let dir = cy * cols + (cx + 1) % cols;
-                let mut fluxo = (temp[esq] - temp[c]) + (temp[dir] - temp[c]);
+                let mut fluxo = 0.0;
+                if cx > 0 || amb.envolve_x {
+                    fluxo += temp[cy * cols + (cx + cols - 1) % cols] - temp[c];
+                }
+                if cx + 1 < cols || amb.envolve_x {
+                    fluxo += temp[cy * cols + (cx + 1) % cols] - temp[c];
+                }
                 if cy > 0 {
                     fluxo += temp[c - cols] - temp[c];
                 }

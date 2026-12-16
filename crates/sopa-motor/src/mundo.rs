@@ -183,7 +183,7 @@ impl Mundo {
             largura: cfg.mundo.largura,
             altura: cfg.mundo.altura,
             borda: match cfg.ambiente.modo {
-                quimica::config::ModoAmbiente::Costa => Borda::ToroX,
+                quimica::config::ModoAmbiente::Costa => Borda::Paredes,
                 quimica::config::ModoAmbiente::Uniforme => Borda::Toroidal,
             },
             semente: cfg.mundo.semente,

@@ -30,6 +30,9 @@ pub struct Ambiente {
     pub agua: Vec<f32>,
     /// y da superfície da água (0 no modo uniforme).
     pub superficie: f32,
+    /// Se x dá a volta (modo uniforme). A costa tem paredes nas laterais:
+    /// a praia fica à esquerda e o mar aberto termina na parede da direita.
+    pub envolve_x: bool,
     periodo: u32,
     agua_min: f32,
 }
@@ -54,6 +57,7 @@ impl Ambiente {
             agua_base: vec![1.0; n],
             agua: vec![1.0; n],
             superficie: 0.0,
+            envolve_x: matches!(a.modo, ModoAmbiente::Uniforme),
             periodo: a.poca_periodo.max(1),
             agua_min: a.poca_agua_min,
         };
@@ -75,14 +79,11 @@ impl Ambiente {
                         let x = (cx as f32 + 0.5) * tam_x;
                         let y = (cy as f32 + 0.5) * tam_y;
                         let prof = y - a.superficie;
-                        // Distância horizontal (no toro) até a fonte mais próxima.
+                        // Distância horizontal até a fonte mais próxima.
                         let dist_fonte = a
                             .fontes_x
                             .iter()
-                            .map(|&fx| {
-                                let d = (x - fx).abs();
-                                d.min(largura - d)
-                            })
+                            .map(|&fx| (x - fx).abs())
                             .fold(f32::INFINITY, f32::min);
                         let z = if prof < 0.0 {
                             ATMOSFERA

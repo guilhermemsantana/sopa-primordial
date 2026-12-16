@@ -74,8 +74,8 @@ universo novo; depois disso tudo vem do disco. O arquivo de configuração intei
 
 ## A química da fase 1
 
-O mundo é uma fatia vertical de costa (o eixo x dá a volta; em cima e embaixo há
-paredes). De cima para baixo:
+O mundo é uma fatia vertical de costa, desenhada uma vez só e cercada de paredes
+nos quatro lados (a praia fica à esquerda e o mar aberto termina na direita). De cima para baixo:
 
 | Zona | Cor de fundo | O que acontece |
 | --- | --- | --- |
