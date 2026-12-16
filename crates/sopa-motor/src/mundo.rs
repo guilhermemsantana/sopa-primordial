@@ -7,6 +7,7 @@ use ts_rs::TS;
 
 use crate::geometria::Espaco;
 use crate::grid::Grid;
+use crate::quimica::{self, ConfigQuimica, EstadoQuimica, MORTO, Quimica};
 use crate::regras::{Borda, ErroRegras, Fisica, Interacao, Regras};
 use crate::rng::Sequencial;
 
@@ -23,7 +24,8 @@ pub struct ConfigMundo {
 }
 
 /// Partículas em colunas (SoA). O índice `i` é a mesma partícula em todos os vetores.
-/// A ordem é sempre crescente por `id`.
+/// A ordem do vetor é a ordem canônica (ids não precisam ser crescentes:
+/// vagas de partículas mortas são reaproveitadas).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Particulas {
     pub id: Vec<u32>,
@@ -46,7 +48,7 @@ impl Particulas {
         self.id.is_empty()
     }
 
-    /// Confere que todas as colunas têm o mesmo tamanho e ids crescentes.
+    /// Confere que todas as colunas têm o mesmo tamanho.
     pub fn consistente(&self) -> bool {
         let n = self.id.len();
         [
@@ -61,7 +63,6 @@ impl Particulas {
         ]
         .iter()
         .all(|&l| l == n)
-            && self.id.windows(2).all(|w| w[0] < w[1])
     }
 }
 
@@ -77,6 +78,15 @@ pub enum Evento {
     DefinirInteracao { a: u8, b: u8, interacao: Interacao },
     /// Altera a física do meio.
     DefinirFisica { fisica: Fisica },
+    /// Intervenção (modo química): coloca moléculas num disco. Fica visível na
+    /// cadeia, então nunca se confunde com algo que surgiu sozinho.
+    Injetar {
+        especie: String,
+        quantidade: u32,
+        x: f32,
+        y: f32,
+        raio: f32,
+    },
 }
 
 /// Erros ao criar ou modificar o mundo.
@@ -88,6 +98,10 @@ pub enum ErroMundo {
     Tamanho,
     #[error("tipo de partícula fora da matriz: {0}")]
     Tipo(u8),
+    #[error("configuração da química: {0}")]
+    Config(#[from] crate::quimica::ErroConfig),
+    #[error("{0}")]
+    Invalido(String),
 }
 
 /// O universo simulado.
@@ -102,6 +116,8 @@ pub struct Mundo {
     /// Muda sempre que partículas nascem ou morrem (o cliente não interpola nesse quadro).
     pub epoca_layout: u32,
     pub p: Particulas,
+    /// Química (espécies, ambiente, energia, reações). `None` = modo livre.
+    pub quimica: Option<Box<Quimica>>,
     // Estruturas auxiliares do tick: não fazem parte do estado.
     pub(crate) grid: Grid,
     pub(crate) fx: Vec<f32>,
@@ -150,11 +166,79 @@ impl Mundo {
             proximo_id,
             epoca_layout,
             p,
+            quimica: None,
             grid: Grid::default(),
             fx: Vec::new(),
             fy: Vec::new(),
             ordenado: Default::default(),
         }
+    }
+
+    /// Cria um mundo químico a partir da configuração (posições vêm da semente).
+    pub fn quimico(cfg: ConfigQuimica) -> Result<Self, ErroMundo> {
+        cfg.validar()?;
+        let regras = quimica::propriedades::regras(&cfg);
+        regras.validar()?;
+        let config = ConfigMundo {
+            largura: cfg.mundo.largura,
+            altura: cfg.mundo.altura,
+            borda: match cfg.ambiente.modo {
+                quimica::config::ModoAmbiente::Costa => Borda::ToroX,
+                quimica::config::ModoAmbiente::Uniforme => Borda::Toroidal,
+            },
+            semente: cfg.mundo.semente,
+        };
+        let estado = EstadoQuimica {
+            balanco: Default::default(),
+            contagem_reacoes: vec![0; cfg.reacoes.len()],
+            ultimo_raio: None,
+            config: cfg,
+        };
+        let mut q = Quimica::nova(estado, Vec::new());
+        let mut rng = Sequencial::new(config.semente ^ 0x0051_5549_4D49_4341); // "QUIMICA"
+        let mut p = Particulas::default();
+        let amb = &q.amb;
+        let inercia = &q.tab.inercia;
+        for ini in &q.estado.config.inicial {
+            let t = q
+                .estado
+                .config
+                .indice_especie(&ini.especie)
+                .expect("validado");
+            let zona = quimica::ambiente::indice_zona(&ini.zona);
+            let celulas: Vec<usize> = (0..amb.num_celulas())
+                .filter(|&c| zona.is_none_or(|z| amb.zona[c] == z))
+                .collect();
+            if celulas.is_empty() {
+                return Err(ErroMundo::Invalido(format!(
+                    "inicial: a zona '{}' não existe neste ambiente",
+                    ini.zona
+                )));
+            }
+            for _ in 0..ini.quantidade {
+                let c = celulas[rng.abaixo_de(celulas.len() as u32) as usize] as u32;
+                let (cx, cy) = (c % amb.colunas, c / amb.colunas);
+                p.id.push(p.id.len() as u32);
+                p.tipo.push(t);
+                p.x.push((cx as f32 + rng.uniforme()) * amb.tam_x);
+                p.y.push((cy as f32 + rng.uniforme()) * amb.tam_y);
+                p.vx.push(0.0);
+                p.vy.push(0.0);
+                p.massa.push(inercia[t as usize]);
+                p.energia.push(1.0);
+                p.idade.push(0);
+            }
+        }
+        q.estado.balanco.massa_inicial = q.massa_particulas(&p);
+        let n = p.len() as u32;
+        let mut m = Self::de_partes(config, regras, 0, n, 0, p);
+        m.quimica = Some(Box::new(q));
+        Ok(m)
+    }
+
+    /// Partículas vivas (sem contar vagas de mortas).
+    pub fn num_vivas(&self) -> usize {
+        self.p.tipo.iter().filter(|&&t| t != MORTO).count()
     }
 
     pub fn espaco(&self) -> Espaco {
@@ -168,7 +252,40 @@ impl Mundo {
     /// Regras que resultariam do evento, sem alterar o mundo.
     /// Serve para validar um evento antes de gravá-lo na cadeia.
     pub fn regras_apos(&self, evento: &Evento) -> Result<Regras, ErroMundo> {
+        if self.quimica.is_some()
+            && matches!(
+                evento,
+                Evento::DefinirRegras { .. } | Evento::DefinirInteracao { .. }
+            )
+        {
+            return Err(ErroMundo::Invalido(
+                "no modo química as forças vêm das propriedades das espécies".into(),
+            ));
+        }
         let nova = match evento {
+            Evento::Injetar {
+                especie,
+                quantidade,
+                x,
+                y,
+                raio,
+            } => {
+                let q = self.quimica.as_ref().ok_or_else(|| {
+                    ErroMundo::Invalido("injetar só existe no modo química".into())
+                })?;
+                if q.config().indice_especie(especie).is_none() {
+                    return Err(ErroMundo::Invalido(format!(
+                        "espécie desconhecida: {especie}"
+                    )));
+                }
+                if *quantidade == 0 || *quantidade > 5_000 {
+                    return Err(ErroMundo::Invalido("quantidade entre 1 e 5000".into()));
+                }
+                if !(x.is_finite() && y.is_finite() && raio.is_finite() && *raio >= 0.0) {
+                    return Err(ErroMundo::Invalido("posição inválida".into()));
+                }
+                self.regras.clone()
+            }
             Evento::DefinirRegras { regras } => {
                 if let Some(&t) = self.p.tipo.iter().find(|&&t| t >= regras.num_tipos) {
                     return Err(ErroMundo::Tipo(t));
@@ -197,6 +314,28 @@ impl Mundo {
     /// Aplica um evento. Deve ser chamado entre ticks.
     pub fn aplicar(&mut self, evento: &Evento) -> Result<(), ErroMundo> {
         self.regras = self.regras_apos(evento)?;
+        if let Evento::Injetar {
+            especie,
+            quantidade,
+            x,
+            y,
+            raio,
+        } = evento
+            && let Some(q) = self.quimica.as_mut()
+        {
+            let t = q.config().indice_especie(especie).expect("validado acima");
+            let (semente, tick) = (self.config.semente, self.tick);
+            q.injetar(
+                &mut self.p,
+                &mut self.proximo_id,
+                t,
+                *quantidade,
+                (*x, *y),
+                *raio,
+                semente,
+                tick,
+            );
+        }
         Ok(())
     }
 

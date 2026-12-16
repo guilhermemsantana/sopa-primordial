@@ -17,6 +17,19 @@ pub enum Borda {
     Toroidal,
     /// Paredes refletoras.
     Paredes,
+    /// Toroidal só na horizontal; paredes em cima e embaixo (a fatia de costa).
+    ToroX,
+}
+
+impl Borda {
+    /// O eixo x dá a volta?
+    pub fn envolve_x(self) -> bool {
+        matches!(self, Borda::Toroidal | Borda::ToroX)
+    }
+    /// O eixo y dá a volta?
+    pub fn envolve_y(self) -> bool {
+        matches!(self, Borda::Toroidal)
+    }
 }
 
 /// Interação que uma partícula do tipo `a` sente por causa de uma do tipo `b`.
@@ -73,7 +86,7 @@ pub struct Regras {
 pub enum ErroRegras {
     #[error("a matriz precisa ser {0}x{0}")]
     MatrizMalFormada(u8),
-    #[error("número de tipos deve estar entre 1 e 32")]
+    #[error("número de tipos deve estar entre 1 e 254")]
     NumTipos,
     #[error("parâmetro fora do intervalo: {0}")]
     ForaDoIntervalo(&'static str),
@@ -99,7 +112,7 @@ impl Regras {
 
     /// Valida formato e intervalos seguros.
     pub fn validar(&self) -> Result<(), ErroRegras> {
-        if self.num_tipos == 0 || self.num_tipos > 32 {
+        if self.num_tipos == 0 || self.num_tipos > 254 {
             return Err(ErroRegras::NumTipos);
         }
         let n = self.num_tipos as usize;

@@ -12,6 +12,11 @@ use rand_core::{Rng, SeedableRng};
 /// Canais independentes do gerador por contador.
 pub mod canal {
     pub const BROWNIANO: u64 = 1;
+    pub const REACAO_PAR: u64 = 2;
+    pub const REACAO_UNI: u64 = 3;
+    pub const RAIO: u64 = 4;
+    pub const FONTES: u64 = 5;
+    pub const POSICAO: u64 = 6;
 }
 
 #[inline(always)]
@@ -28,6 +33,19 @@ pub fn contador(semente: u64, tick: u64, id: u32, canal: u64) -> u64 {
     let a = splitmix64(semente ^ canal.wrapping_mul(0xD6E8_FEB8_6659_FD93));
     let b = splitmix64(a ^ tick);
     splitmix64(b ^ (id as u64))
+}
+
+/// 64 bits aleatórios de um par não ordenado de partículas: `par(a, b) == par(b, a)`.
+#[inline(always)]
+pub fn par(semente: u64, tick: u64, a: u32, b: u32, canal: u64) -> u64 {
+    let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+    splitmix64(contador(semente, tick, lo, canal) ^ (hi as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+}
+
+/// Uniforme em [0, 1) a partir de 64 bits (24 bits de precisão).
+#[inline(always)]
+pub fn uniforme(bits: u64) -> f32 {
+    ((bits >> 40) as u32) as f32 * (1.0 / 16_777_216.0)
 }
 
 /// Dois números com distribuição normal padrão (Box-Muller) a partir de 64 bits.

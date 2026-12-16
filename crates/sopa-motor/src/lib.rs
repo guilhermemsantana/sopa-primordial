@@ -22,10 +22,12 @@ pub mod grid;
 pub mod hash;
 pub mod mundo;
 pub mod passo;
+pub mod quimica;
 pub mod regras;
 pub mod rng;
 
 pub use mundo::{ConfigMundo, Evento, Mundo, Particulas};
+pub use quimica::ConfigQuimica;
 pub use regras::{Borda, Fisica, Interacao, Regras};
 
 /// Versão do motor gravada em snapshots e blocos. Builds diferentes podem

@@ -6,6 +6,7 @@
 //! determinismo das somas de força.
 
 use crate::geometria::Espaco;
+use crate::quimica::MORTO;
 use crate::regras::Borda;
 
 /// Quantas células cabem num raio de interação (2 = célula com meio raio).
@@ -35,7 +36,15 @@ pub struct Grid {
 
 impl Grid {
     /// Reconstrói o grid para as posições atuais.
-    pub fn reconstruir(&mut self, espaco: &Espaco, raio_max: f32, xs: &[f32], ys: &[f32]) {
+    /// Partículas com tipo [`MORTO`] ficam de fora.
+    pub fn reconstruir(
+        &mut self,
+        espaco: &Espaco,
+        raio_max: f32,
+        xs: &[f32],
+        ys: &[f32],
+        tipos: &[u8],
+    ) {
         // Células com metade do raio: olhamos 5x5 células (área 6,25 r²) em vez
         // de 3x3 com células do tamanho do raio (área 9 r²): ~30% menos pares testados.
         let raio = raio_max.max(1e-3) / SUBDIVISAO as f32;
@@ -53,12 +62,17 @@ impl Grid {
         let n = xs.len();
         let num_celulas = (colunas * linhas) as usize;
         self.celula_de.resize(n, 0);
-        self.indices.resize(n, 0);
         self.inicio.clear();
         self.inicio.resize(num_celulas + 1, 0);
 
         let (inv_x, inv_y) = (1.0 / self.tam_x, 1.0 / self.tam_y);
+        let mut vivas = 0usize;
         for i in 0..n {
+            if tipos[i] == MORTO {
+                self.celula_de[i] = u32::MAX;
+                continue;
+            }
+            vivas += 1;
             let cx = ((xs[i] * inv_x) as u32).min(colunas - 1);
             let cy = ((ys[i] * inv_y) as u32).min(linhas - 1);
             let c = cy * colunas + cx;
@@ -69,8 +83,12 @@ impl Grid {
             self.inicio[c + 1] += self.inicio[c];
         }
         // Counting sort estável: percorre os índices em ordem crescente.
+        self.indices.resize(vivas, 0);
         let mut cursor: Vec<u32> = self.inicio[..num_celulas].to_vec();
         for i in 0..n {
+            if self.celula_de[i] == u32::MAX {
+                continue;
+            }
             let c = self.celula_de[i] as usize;
             self.indices[cursor[c] as usize] = i as u32;
             cursor[c] += 1;
@@ -93,16 +111,15 @@ impl Grid {
                 for dy in -k..=k {
                     for dx in -k..=k {
                         let (mut nx, mut ny) = (cx + dx, cy + dy);
-                        match borda {
-                            Borda::Toroidal => {
-                                nx = nx.rem_euclid(cols);
-                                ny = ny.rem_euclid(lins);
-                            }
-                            Borda::Paredes => {
-                                if nx < 0 || ny < 0 || nx >= cols || ny >= lins {
-                                    continue;
-                                }
-                            }
+                        if borda.envolve_x() {
+                            nx = nx.rem_euclid(cols);
+                        } else if nx < 0 || nx >= cols {
+                            continue;
+                        }
+                        if borda.envolve_y() {
+                            ny = ny.rem_euclid(lins);
+                        } else if ny < 0 || ny >= lins {
+                            continue;
                         }
                         lista.push((ny * cols + nx) as u32);
                     }
