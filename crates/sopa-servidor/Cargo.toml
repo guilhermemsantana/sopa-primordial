@@ -1,4 +1,20 @@
 [package]
 name = "sopa-servidor"
+description = "Servidor da Sopa Primordial: roda a simulação continuamente e serve a interface web."
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+default-run = "sopa-servidor"
+
+[dependencies]
+sopa-motor.workspace = true
+sopa-protocolo.workspace = true
+sopa-persistencia.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+mime_guess.workspace = true
+rust-embed.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

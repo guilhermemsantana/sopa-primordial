@@ -163,15 +163,15 @@ impl Mundo {
         }
     }
 
-    /// Aplica um evento. Deve ser chamado entre ticks.
-    pub fn aplicar(&mut self, evento: &Evento) -> Result<(), ErroMundo> {
-        match evento {
+    /// Regras que resultariam do evento, sem alterar o mundo.
+    /// Serve para validar um evento antes de gravá-lo na cadeia.
+    pub fn regras_apos(&self, evento: &Evento) -> Result<Regras, ErroMundo> {
+        let nova = match evento {
             Evento::DefinirRegras { regras } => {
-                regras.validar()?;
                 if let Some(&t) = self.p.tipo.iter().find(|&&t| t >= regras.num_tipos) {
                     return Err(ErroMundo::Tipo(t));
                 }
-                self.regras = regras.clone();
+                regras.clone()
             }
             Evento::DefinirInteracao { a, b, interacao } => {
                 let mut nova = self.regras.clone();
@@ -180,16 +180,21 @@ impl Mundo {
                     return Err(ErroMundo::Tipo((*a).max(*b)));
                 }
                 nova.matriz[*a as usize][*b as usize] = *interacao;
-                nova.validar()?;
-                self.regras = nova;
+                nova
             }
             Evento::DefinirFisica { fisica } => {
                 let mut nova = self.regras.clone();
                 nova.fisica = fisica.clone();
-                nova.validar()?;
-                self.regras = nova;
+                nova
             }
-        }
+        };
+        nova.validar()?;
+        Ok(nova)
+    }
+
+    /// Aplica um evento. Deve ser chamado entre ticks.
+    pub fn aplicar(&mut self, evento: &Evento) -> Result<(), ErroMundo> {
+        self.regras = self.regras_apos(evento)?;
         Ok(())
     }
 
