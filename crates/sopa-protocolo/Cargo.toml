@@ -1,0 +1,13 @@
+[package]
+name = "sopa-protocolo"
+description = "Contrato entre servidor e frontend: mensagens JSON e frames binários."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sopa-motor = { workspace = true, features = ["ts"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ts-rs.workspace = true

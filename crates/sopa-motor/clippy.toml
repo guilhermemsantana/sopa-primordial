@@ -1,0 +1,13 @@
+# Determinismo: coleções com ordem de iteração aleatória são proibidas no motor.
+disallowed-types = [
+  { path = "std::collections::HashMap", reason = "ordem de iteração aleatória quebra o determinismo; use Vec ordenado ou BTreeMap" },
+  { path = "std::collections::HashSet", reason = "ordem de iteração aleatória quebra o determinismo; use Vec ordenado ou BTreeSet" },
+]
+disallowed-methods = [
+  { path = "f32::mul_add", reason = "FMA muda o arredondamento; o motor proíbe fusão de operações" },
+  { path = "f32::exp", reason = "use libm::expf (Rust puro), independente da libm do sistema" },
+  { path = "f32::ln", reason = "use libm::logf" },
+  { path = "f32::sin", reason = "use libm::sinf" },
+  { path = "f32::cos", reason = "use libm::cosf" },
+  { path = "f32::powf", reason = "use libm::powf" },
+]

@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  testes:
+    # macOS em Apple Silicon: a mesma plataforma onde o determinismo é garantido.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Rust (versão fixada em rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Frontend
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+      - name: Formatação e lint
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --release -- -D warnings
+      - name: Testes (inclui determinismo e salvar/restaurar)
+        run: cargo test --workspace --release

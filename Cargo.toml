@@ -1,0 +1,40 @@
+[workspace]
+resolver = "3"
+members = ["crates/sopa-motor", "crates/sopa-protocolo", "crates/sopa-persistencia", "crates/sopa-servidor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+sopa-motor = { path = "crates/sopa-motor" }
+sopa-protocolo = { path = "crates/sopa-protocolo" }
+sopa-persistencia = { path = "crates/sopa-persistencia" }
+anyhow = "1.0"
+axum = { version = "0.8", features = ["ws"] }
+blake3 = "1.8"
+criterion = "0.8"
+libm = "0.2"
+mime_guess = "2.0"
+rand_chacha = "0.10"
+rand_core = "0.10"
+rayon = "1.12"
+rusqlite = { version = "0.44", features = ["bundled"] }
+rust-embed = "8.14"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tokio = { version = "1.54", features = ["full"] }
+toml = "1.2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ts-rs = "12.0"
+zstd = "0.14"
+
+[profile.release]
+debug = 1
+
+# O motor é o caminho quente: otimizado mesmo em `cargo run` sem --release.
+[profile.dev.package.sopa-motor]
+opt-level = 3

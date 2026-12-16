@@ -1,0 +1,339 @@
+//! Thread da simulação: dona exclusiva do `Mundo`.
+//!
+//! Em cada fronteira de tick ela drena a fila de comandos, grava cada mudança de
+//! regra na cadeia (esperando o commit) e só então aplica, executa o tick e
+//! publica o frame mais recente para quem estiver assistindo. Ela nunca espera
+//! pela rede: um navegador lento só recebe menos frames.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use sopa_motor::Mundo;
+use sopa_protocolo::frame;
+use sopa_protocolo::mensagens::{InfoMundo, MensagemCliente, MensagemServidor, Status, Velocidade};
+use tokio::sync::{oneshot, watch};
+
+use crate::persistencia::{Pedido, UltimoSnapshot};
+
+/// Taxa máxima de frames publicados (a tela não mostra mais que isso).
+const FRAMES_POR_SEGUNDO: f64 = 60.0;
+/// Intervalo entre mensagens de status.
+const INTERVALO_STATUS: Duration = Duration::from_millis(250);
+/// Energia que corresponde ao brilho máximo no frame.
+const ENERGIA_BRILHO_MAX: f32 = 2.0;
+
+/// Comandos vindos dos clientes (ou do encerramento).
+pub enum Comando {
+    Cliente {
+        msg: MensagemCliente,
+        resposta: oneshot::Sender<MensagemServidor>,
+    },
+    Encerrar {
+        pronto: mpsc::Sender<()>,
+    },
+}
+
+/// Frame binário já codificado, compartilhado entre clientes.
+pub struct FrameCodificado {
+    pub bytes: axum::body::Bytes,
+}
+
+/// Canais de saída da simulação.
+#[derive(Clone)]
+pub struct Saidas {
+    pub frame: watch::Sender<Option<Arc<FrameCodificado>>>,
+    pub status: watch::Sender<Status>,
+    pub estado: watch::Sender<Arc<MensagemServidor>>,
+    pub clientes: Arc<AtomicUsize>,
+}
+
+pub fn mensagem_estado(info: &InfoMundo, mundo: &Mundo) -> Arc<MensagemServidor> {
+    Arc::new(MensagemServidor::Estado {
+        mundo: info.clone(),
+        regras: mundo.regras.clone(),
+    })
+}
+
+pub fn status_inicial(mundo: &Mundo) -> Status {
+    Status {
+        tick: mundo.tick,
+        ticks_por_segundo: 0.0,
+        pausado: false,
+        velocidade: Velocidade::X1,
+        num_particulas: mundo.p.len() as u32,
+        energia_cinetica: 0.0,
+        ultimo_snapshot: None,
+    }
+}
+
+struct Sim {
+    mundo: Mundo,
+    info: InfoMundo,
+    persistencia: mpsc::Sender<Pedido>,
+    saidas: Saidas,
+    ultimo_snapshot: UltimoSnapshot,
+    intervalo_snapshot: Duration,
+    pausado: bool,
+    velocidade: Velocidade,
+    passos_pendentes: u32,
+    seq_frame: u32,
+    frame_sujo: bool,
+}
+
+fn resposta(
+    comando: &str,
+    ok: bool,
+    mensagem: impl Into<String>,
+    bloco: Option<u64>,
+) -> MensagemServidor {
+    MensagemServidor::Resposta {
+        comando: comando.into(),
+        ok,
+        mensagem: mensagem.into(),
+        bloco,
+    }
+}
+
+impl Sim {
+    /// Trata um comando de cliente numa fronteira de tick.
+    fn tratar(&mut self, msg: MensagemCliente, resp: oneshot::Sender<MensagemServidor>) {
+        let r = match msg {
+            MensagemCliente::Pausar => {
+                self.pausado = true;
+                self.passos_pendentes = 0;
+                resposta("pausar", true, "pausado", None)
+            }
+            MensagemCliente::Continuar => {
+                self.pausado = false;
+                resposta("continuar", true, "rodando", None)
+            }
+            MensagemCliente::Velocidade { velocidade } => {
+                self.velocidade = velocidade;
+                resposta("velocidade", true, "velocidade alterada", None)
+            }
+            MensagemCliente::Passo { ticks } => {
+                self.pausado = true;
+                self.passos_pendentes = self.passos_pendentes.saturating_add(ticks.max(1));
+                resposta("passo", true, format!("{} tick(s)", ticks.max(1)), None)
+            }
+            MensagemCliente::SalvarSnapshot { rotulo } => {
+                let pedido = Pedido::Snapshot {
+                    mundo: Box::new(self.mundo.clone()),
+                    rotulo,
+                    cliente: Some(resp),
+                };
+                let _ = self.persistencia.send(pedido);
+                return; // a persistência responde quando terminar
+            }
+            MensagemCliente::Evento { evento } => {
+                // Valida antes de gravar: a cadeia só recebe eventos aplicáveis.
+                match self.mundo.regras_apos(&evento) {
+                    Err(e) => resposta("evento", false, e.to_string(), None),
+                    Ok(_) => {
+                        let (tx, rx) = mpsc::channel();
+                        let _ = self.persistencia.send(Pedido::Evento {
+                            tick: self.mundo.tick,
+                            evento: evento.clone(),
+                            resposta: tx,
+                        });
+                        match rx
+                            .recv()
+                            .unwrap_or_else(|_| Err("persistência indisponível".into()))
+                        {
+                            Ok(bloco) => {
+                                self.mundo.aplicar(&evento).expect("evento validado");
+                                self.saidas
+                                    .estado
+                                    .send_replace(mensagem_estado(&self.info, &self.mundo));
+                                resposta("evento", true, "regra alterada", Some(bloco))
+                            }
+                            Err(e) => resposta("evento", false, format!("não gravado: {e}"), None),
+                        }
+                    }
+                }
+            }
+            MensagemCliente::Pronto { .. } => return, // tratado na conexão
+        };
+        self.frame_sujo = true;
+        let _ = resp.send(r);
+    }
+
+    fn publicar_frame(&mut self) {
+        self.seq_frame = self.seq_frame.wrapping_add(1);
+        let m = &self.mundo;
+        let cab = frame::Cabecalho {
+            flags: 0,
+            seq: self.seq_frame,
+            tick: m.tick,
+            n: 0,
+            epoca: m.epoca_layout,
+            largura: m.config.largura,
+            altura: m.config.altura,
+        };
+        let bytes = frame::codificar(
+            cab,
+            &frame::Colunas {
+                x: &m.p.x,
+                y: &m.p.y,
+                tipo: &m.p.tipo,
+                energia: &m.p.energia,
+                energia_max: ENERGIA_BRILHO_MAX,
+            },
+        );
+        self.saidas
+            .frame
+            .send_replace(Some(Arc::new(FrameCodificado {
+                bytes: bytes.into(),
+            })));
+        self.frame_sujo = false;
+    }
+
+    fn publicar_status(&self, tps: f64) {
+        let ultimo = self.ultimo_snapshot.load(Ordering::Relaxed);
+        self.saidas.status.send_replace(Status {
+            tick: self.mundo.tick,
+            ticks_por_segundo: tps,
+            pausado: self.pausado,
+            velocidade: self.velocidade,
+            num_particulas: self.mundo.p.len() as u32,
+            energia_cinetica: sopa_motor::passo::energia_cinetica(&self.mundo),
+            ultimo_snapshot: (ultimo != u64::MAX).then_some(ultimo),
+        });
+    }
+
+    fn rodar(mut self, comandos: mpsc::Receiver<Comando>) {
+        let mut proximo_tick = Instant::now();
+        let mut ultimo_frame = Instant::now() - Duration::from_secs(1);
+        let mut ultimo_status = Instant::now();
+        let mut ultimo_snapshot = Instant::now();
+        let mut janela = (Instant::now(), self.mundo.tick);
+        let mut tps = 0.0;
+        self.frame_sujo = true;
+
+        loop {
+            // 1. Comandos pendentes (bloqueia um pouco se não houver nada para rodar).
+            let ocioso = self.pausado && self.passos_pendentes == 0;
+            let primeiro = if ocioso {
+                comandos.recv_timeout(Duration::from_millis(50)).ok()
+            } else {
+                comandos.try_recv().ok()
+            };
+            let mut fila: Vec<Comando> = primeiro.into_iter().collect();
+            fila.extend(comandos.try_iter());
+            for c in fila {
+                match c {
+                    Comando::Cliente { msg, resposta } => self.tratar(msg, resposta),
+                    Comando::Encerrar { pronto } => {
+                        tracing::info!(
+                            "encerrando: salvando snapshot final no tick {}",
+                            self.mundo.tick
+                        );
+                        let (tx, rx) = mpsc::channel();
+                        let _ = self.persistencia.send(Pedido::Encerrar {
+                            mundo: Box::new(self.mundo.clone()),
+                            resposta: tx,
+                        });
+                        match rx.recv() {
+                            Ok(Ok(())) => tracing::info!("universo salvo; até a próxima"),
+                            Ok(Err(e)) => tracing::error!("falha ao salvar no encerramento: {e}"),
+                            Err(_) => tracing::error!("persistência indisponível no encerramento"),
+                        }
+                        let _ = pronto.send(());
+                        return;
+                    }
+                }
+            }
+
+            // 2. Tick (respeitando a velocidade).
+            let rodar = !self.pausado || self.passos_pendentes > 0;
+            if rodar {
+                if let (false, Some(tps_alvo)) = (self.pausado, self.velocidade.ticks_por_segundo())
+                {
+                    let agora = Instant::now();
+                    if proximo_tick > agora {
+                        std::thread::sleep((proximo_tick - agora).min(Duration::from_millis(20)));
+                        if Instant::now() < proximo_tick {
+                            continue; // volta para checar comandos
+                        }
+                    }
+                    let intervalo = Duration::from_secs_f64(1.0 / tps_alvo);
+                    proximo_tick += intervalo;
+                    // Se ficou muito para trás (máquina lenta), não tenta "recuperar".
+                    if Instant::now() > proximo_tick + Duration::from_millis(250) {
+                        proximo_tick = Instant::now();
+                    }
+                } else {
+                    proximo_tick = Instant::now();
+                }
+                self.mundo.passo();
+                self.frame_sujo = true;
+                if self.passos_pendentes > 0 {
+                    self.passos_pendentes -= 1;
+                }
+            }
+
+            // 3. Saídas.
+            let agora = Instant::now();
+            let ha_clientes = self.saidas.clientes.load(Ordering::Relaxed) > 0;
+            if ha_clientes
+                && self.frame_sujo
+                && agora.duration_since(ultimo_frame).as_secs_f64() >= 1.0 / FRAMES_POR_SEGUNDO
+            {
+                self.publicar_frame();
+                ultimo_frame = agora;
+            }
+            if agora.duration_since(ultimo_status) >= INTERVALO_STATUS {
+                let dt = agora.duration_since(janela.0).as_secs_f64();
+                if dt >= 1.0 {
+                    tps = (self.mundo.tick - janela.1) as f64 / dt;
+                    janela = (agora, self.mundo.tick);
+                }
+                if ha_clientes {
+                    self.publicar_status(if rodar || !self.pausado { tps } else { 0.0 });
+                }
+                ultimo_status = agora;
+            }
+            if agora.duration_since(ultimo_snapshot) >= self.intervalo_snapshot {
+                let _ = self.persistencia.send(Pedido::Snapshot {
+                    mundo: Box::new(self.mundo.clone()),
+                    rotulo: None,
+                    cliente: None,
+                });
+                ultimo_snapshot = agora;
+            }
+        }
+    }
+}
+
+pub struct Parametros {
+    pub mundo: Mundo,
+    pub info: InfoMundo,
+    pub persistencia: mpsc::Sender<Pedido>,
+    pub saidas: Saidas,
+    pub ultimo_snapshot: UltimoSnapshot,
+    pub intervalo_snapshot: Duration,
+}
+
+pub fn iniciar(p: Parametros) -> (mpsc::Sender<Comando>, std::thread::JoinHandle<()>) {
+    let (tx, rx) = mpsc::channel();
+    let sim = Sim {
+        mundo: p.mundo,
+        info: p.info,
+        persistencia: p.persistencia,
+        saidas: p.saidas,
+        ultimo_snapshot: p.ultimo_snapshot,
+        intervalo_snapshot: p.intervalo_snapshot,
+        pausado: false,
+        velocidade: Velocidade::X1,
+        passos_pendentes: 0,
+        seq_frame: 0,
+        frame_sujo: true,
+    };
+    let h = std::thread::Builder::new()
+        .name("simulacao".into())
+        .spawn(move || sim.rodar(rx))
+        .expect("thread da simulação");
+    (tx, h)
+}
