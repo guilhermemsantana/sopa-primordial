@@ -1,16 +1,18 @@
 # Sopa Primordial
 
-Laboratório de vida artificial 2D com cara de jogo. Você define as regras físicas
-do universo (quem atrai quem, a que distância, quão viscoso é o meio, quão quente)
-e assiste partículas se organizarem em aglomerados e estruturas.
+Laboratório de vida artificial 2D com cara de jogo. A simulação parte da química
+da Terra primitiva (a sopa de Oparin e Haldane) e, fase a fase, deve chegar ao
+mundo de RNA, às protocélulas e a um ecossistema.
 
 O universo roda continuamente num servidor local em Rust; a interface web só
 assiste e controla. Fechar o navegador não pausa nada. Desligar o servidor salva
 tudo, e ao religar ele continua exatamente de onde parou.
 
-> **Estado atual: fase 1 (MVP).** Motor determinístico com matriz de interação,
-> servidor WebSocket, visualização WebGL2 e salvar/retomar. Ligações, química,
-> editor de regras, linha do tempo e ramos chegam nas próximas fases.
+> **Estado atual: fase 1a, química prebiótica.** Moléculas reagem numa fatia de
+> costa primitiva: raios fazem HCN e formaldeído (Miller–Urey), a chuva os leva ao
+> mar, onde surgem aminoácidos (Strecker), açúcares (formose), bases e
+> nucleotídeos. Polímeros (RNA, peptídeos) e lipídios chegam na etapa 2. O
+> Particle Life original continua disponível como "modo livre".
 
 ## Instalação no macOS
 
@@ -38,8 +40,8 @@ cargo run --release
 Abra **http://127.0.0.1:7878** no Safari ou no Chrome.
 
 No primeiro uso, o comando compila a interface (via `npm`) e cria o universo
-`worlds/primeiro` com 20 mil partículas e uma semente aleatória (que fica
-gravada). Nas próximas vezes ele retoma esse universo.
+`worlds/terra-primitiva` a partir de `config/terra-primitiva.toml` (embutido no
+executável). Nas próximas vezes ele retoma esse universo.
 
 Para parar, `Ctrl+C` no terminal: a simulação termina o tick atual, grava um
 snapshot e fecha a cadeia de eventos.
@@ -47,14 +49,15 @@ snapshot e fecha a cadeia de eventos.
 ### Opções
 
 ```sh
-cargo run --release -- --mundo outro                    # abre ou cria worlds/outro
-cargo run --release -- --mundo grande --particulas 50000
-cargo run --release -- --mundo fixo --semente 42 --tipos 8 --paredes
+cargo run --release -- --mundo outro                       # outra Terra primitiva
+cargo run --release -- --mundo seca --config config/minha.toml --semente 42
+cargo run --release -- --mundo livre --modo-livre --particulas 50000 --paredes
 cargo run --release -- --ajuda
 ```
 
-`--particulas`, `--semente`, `--tipos` e `--paredes` só valem na criação de um
-universo novo; depois disso tudo vem do disco.
+`--config`, `--semente` e as opções do modo livre só valem na criação de um
+universo novo; depois disso tudo vem do disco. O arquivo de configuração inteiro
+é copiado para o bloco gênese, então editar o TOML não muda universos que já existem.
 
 ### Controles
 
@@ -67,6 +70,58 @@ universo novo; depois disso tudo vem do disco.
 | Zoom | roda do mouse ou pinça no trackpad |
 | Enquadrar o mundo | **Enquadrar**, tecla **f** ou duplo clique |
 | Snapshot agora | **Salvar snapshot** ou tecla **s** |
+| Intervir (química) | escolha a espécie e a quantidade em **Intervenção**, clique em **Injetar** e depois no mundo |
+
+## A química da fase 1
+
+O mundo é uma fatia vertical de costa (o eixo x dá a volta; em cima e embaixo há
+paredes). De cima para baixo:
+
+| Zona | Cor de fundo | O que acontece |
+| --- | --- | --- |
+| Atmosfera | cinza escuro | CH4, NH3, CO2 e H2; raios (clarão branco) fazem HCN, formaldeído, acetaldeído, acetileno e cianamida; o UV destrói NH3; o H2 escapa pelo topo |
+| Poças (praia, à esquerda) | verde-azulado | secam e molham num ciclo; na secagem, condensações (nucleosídeos, nucleotídeos, citosina, guanina) ficam muito mais prováveis |
+| Argila (sob as poças) | marrom | pouca água livre e superfície mineral: favorece fosforilação |
+| Oceano | azul escuro | água livre: Strecker (aminoácidos), formose (açúcares); a hidrólise desfaz nucleosídeos e nucleotídeos |
+| Fontes hidrotermais (fundo) | avermelhado | quentes, com H2 e Fe: reduzem CO2 a CO e formaldeído; o calor destrói aminoácidos e ribose |
+
+Cada partícula é uma molécula. As cores seguem o grupo: precursores e íons em
+tons apagados; aminoácidos laranja, açúcares amarelos, bases ciano, nucleosídeos
+verdes, nucleotídeos rosa, intermediários roxos. Moléculas maiores são desenhadas maiores.
+
+### O que observar (10 minutos a 1x, ou 1 minuto em Máx)
+
+- Clarões na atmosfera seguidos de produtos caindo com a chuva.
+- Uma faixa colorida logo abaixo da superfície da água: é onde a chuva deposita
+  HCN e aldeídos, e onde aparecem os primeiros aminoácidos e açúcares.
+- No painel da esquerda, as curvas de aminoácidos, açúcares, bases e nucleotídeos
+  subindo, e a tabela **Onde estão** mostrando em que zona cada grupo se acumula.
+- Os nucleotídeos que aparecem são quase todos de pirimidina (CMP, UMP), pela
+  rota de Sutherland. As purinas (adenina, guanina) dependem de HCN concentrado,
+  que é raro no mar diluído: isso é o "problema da concentração" real.
+- **Erro de massa** fica perto de zero (só arredondamento): a massa se conserva
+  em toda reação, contando a água e os gases que saem.
+
+### Parâmetros para ajustar (em uma cópia de `config/terra-primitiva.toml`)
+
+| Se... | Ajuste |
+| --- | --- |
+| quase nada acontece | `[energia] raio_probabilidade` (mais raios) ou `[fisica] ruido` (moléculas se encontram mais) |
+| a atmosfera esgota rápido | as `[[injecao]]` de CH4 e NH3 (vulcanismo) |
+| quer ver purinas | `probabilidade` de `dimero_hcn` ou injete HCN numa poça pela interface |
+| quer poças mais secas | `[ambiente] poca_agua_min` (mais baixo) ou `poca_periodo` |
+| tudo some no oceano | `probabilidade` das reações `hidrolise_*` |
+
+Depois rode com `--mundo novo-nome --config sua-copia.toml`. Para testar sem
+interface e ver as contagens por zona:
+
+```sh
+cargo run --release -p sopa-motor --example quimica -- config/terra-primitiva.toml 18000 1000
+```
+
+As taxas são **comprimidas**: a ordem relativa entre reações rápidas e lentas é
+preservada, os valores absolutos não. Cada reação e espécie do TOML tem uma
+justificativa com a referência da química real.
 
 ### Modo de desenvolvimento (hot reload na interface)
 
@@ -96,6 +151,11 @@ Os testes mais importantes:
   continuar dá o mesmo hash que rodar direto; uma queda sem encerramento é
   recuperada reaplicando os eventos gravados.
 - `crates/sopa-persistencia/src/cadeia.rs`: adulterar um bloco é detectado.
+- `crates/sopa-motor/tests/quimica.rs`: nucleotídeo só se forma com base,
+  ribose e fosfato (nunca com duas peças); hidrólise é muito mais frequente em
+  água livre que no seco; sem energia local nenhuma reação endérgica acontece;
+  toda reação e a simulação inteira conservam massa; a química é determinística
+  com 1 ou 8 threads.
 
 O relatório do benchmark fica em `target/criterion/report/index.html`.
 
@@ -104,9 +164,11 @@ O relatório do benchmark fica em `target/criterion/report/index.html`.
 ```
 crates/
   sopa-motor/          biblioteca da simulação (sem rede nem disco)
+    src/quimica/       espécies, ambiente, energia, reações, métricas
   sopa-protocolo/      mensagens JSON + frame binário; gera os tipos TypeScript
   sopa-persistencia/   cadeia de eventos (SQLite), snapshots (zstd), pasta do universo
   sopa-servidor/       binário: thread da simulação, axum/WebSocket, interface embutida
+config/                configurações da química (terra-primitiva.toml)
 web/                   interface TypeScript + Vite + Preact + WebGL2
 worlds/                seus universos (fora do git)
 ```
@@ -151,9 +213,13 @@ e blocos guardam a versão do motor para que divergências possam ser apontadas.
 
 ## Criando novas regras
 
-Nesta fase, as regras nascem aleatórias a partir da semente (`--semente`). Elas
-ficam em `crates/sopa-motor/src/regras.rs`: uma matriz `tipos x tipos` de
-`Interacao { forca, raio }` (força de -1, repulsão, a 1, atração) e a `Fisica`
-do meio (`dt`, meia-vida do atrito, fator de força, núcleo repulsivo,
-temperatura). Mudanças de regra pelo WebSocket já viram eventos na cadeia; o
-editor visual e os presets chegam nas fases 4 e 5.
+Na química, tudo está no TOML: espécies (massa, carga, hidrofobicidade, raio,
+fase), reações (reagentes, produtos, subprodutos não simulados, energia de
+ativação, custo de energia, probabilidade, catalisadores, fatores por zona, UV,
+dependência da água), ambiente, energia, fontes e composição inicial. O
+carregador recusa reações que não conservam massa. As forças entre moléculas
+saem das propriedades (cargas opostas se atraem, hidrofóbicas se juntam).
+
+No modo livre (`--modo-livre`), as regras nascem aleatórias a partir da semente:
+uma matriz `tipos x tipos` de `Interacao { forca, raio }` e a `Fisica` do meio,
+em `crates/sopa-motor/src/regras.rs`.

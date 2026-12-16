@@ -9,8 +9,9 @@ use crate::mensagens::{InfoEspecie, InfoQuimica, InfoRaio, InfoZonas, Metricas};
 /// Cor-base de cada grupo (RGB). Espécies do mesmo grupo variam o brilho.
 fn cor_grupo(grupo: &str) -> [f32; 3] {
     match grupo {
-        "precursor" => [0.55, 0.65, 0.80],
-        "ion" => [0.85, 0.85, 0.90],
+        // Precursores e íons são a maioria: tons apagados para os produtos aparecerem.
+        "precursor" => [0.26, 0.32, 0.44],
+        "ion" => [0.42, 0.40, 0.46],
         "intermediario" => [0.62, 0.48, 0.85],
         "aminoacido" => [1.00, 0.60, 0.20],
         "acucar" => [0.95, 0.88, 0.30],
