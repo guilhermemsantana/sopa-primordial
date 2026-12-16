@@ -63,6 +63,79 @@ pub struct InfoMundo {
     pub config: ConfigMundo,
     pub versao_motor: String,
     pub ramo: String,
+    /// Presente nos mundos químicos.
+    pub quimica: Option<InfoQuimica>,
+}
+
+/// O que a interface precisa saber da química (fixo durante a sessão).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct InfoQuimica {
+    /// Nome da configuração (ex.: "Terra primitiva").
+    pub nome: String,
+    pub especies: Vec<InfoEspecie>,
+    pub grupos: Vec<String>,
+    pub zonas: InfoZonas,
+    /// Nomes das reações, na ordem das contagens em [`Metricas`].
+    pub reacoes: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct InfoEspecie {
+    pub nome: String,
+    pub rotulo: String,
+    pub grupo: u8,
+    /// Cor RGB.
+    pub cor: [u8; 3],
+    pub massa: f32,
+    pub carga: f32,
+    pub justificativa: String,
+}
+
+/// Mapa de zonas (grade de `colunas` x `linhas` células).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct InfoZonas {
+    pub colunas: u32,
+    pub linhas: u32,
+    /// Zona de cada célula (índice em `nomes`).
+    pub zona: Vec<u8>,
+    pub nomes: Vec<String>,
+    /// Temperatura (K) de cada célula.
+    pub temperatura: Vec<f32>,
+    /// y da superfície da água (0 = sem atmosfera).
+    pub superficie: f32,
+}
+
+/// Métricas da química, enviadas uma vez por segundo.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Metricas {
+    #[ts(type = "number")]
+    pub tick: u64,
+    pub vivas: u32,
+    /// Por espécie.
+    pub contagem: Vec<u32>,
+    /// `por_zona[zona][grupo]`.
+    pub por_zona: Vec<Vec<u32>>,
+    pub maior_massa: f32,
+    /// Contagem acumulada de cada reação.
+    #[ts(type = "number[]")]
+    pub reacoes: Vec<u64>,
+    /// Desvio da conservação de massa (Da); fica perto de zero.
+    pub erro_massa: f64,
+    pub energia_total: f64,
+}
+
+/// Um raio que caiu (a interface mostra o clarão).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct InfoRaio {
+    #[ts(type = "number")]
+    pub tick: u64,
+    pub x: f32,
+    pub y: f32,
 }
 
 /// Estado dinâmico, enviado algumas vezes por segundo.
@@ -80,12 +153,15 @@ pub struct Status {
     /// Tick do último snapshot gravado.
     #[ts(type = "number | null")]
     pub ultimo_snapshot: Option<u64>,
+    /// Último raio (modo química).
+    pub ultimo_raio: Option<InfoRaio>,
 }
 
 /// Mensagens do servidor para o navegador.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "tipo", rename_all = "snake_case")]
 #[ts(export)]
+#[allow(clippy::large_enum_variant)] // mensagens são criadas raramente e logo serializadas
 pub enum MensagemServidor {
     /// Enviado ao conectar e sempre que as regras mudam.
     Estado {
@@ -94,6 +170,9 @@ pub enum MensagemServidor {
     },
     Status {
         status: Status,
+    },
+    Metricas {
+        metricas: Metricas,
     },
     /// Resultado de um comando. `bloco` = índice do bloco gravado na cadeia.
     Resposta {

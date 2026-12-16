@@ -1,0 +1,100 @@
+//! Conversão do estado químico do motor para as mensagens da interface.
+
+use sopa_motor::Mundo;
+use sopa_motor::quimica::Quimica;
+use sopa_motor::quimica::config::ZONAS;
+
+use crate::mensagens::{InfoEspecie, InfoQuimica, InfoRaio, InfoZonas, Metricas};
+
+/// Cor-base de cada grupo (RGB). Espécies do mesmo grupo variam o brilho.
+fn cor_grupo(grupo: &str) -> [f32; 3] {
+    match grupo {
+        "precursor" => [0.55, 0.65, 0.80],
+        "ion" => [0.85, 0.85, 0.90],
+        "intermediario" => [0.62, 0.48, 0.85],
+        "aminoacido" => [1.00, 0.60, 0.20],
+        "acucar" => [0.95, 0.88, 0.30],
+        "base" => [0.25, 0.85, 0.95],
+        "nucleosideo" => [0.30, 0.90, 0.60],
+        "nucleotideo" => [1.00, 0.35, 0.55],
+        _ => [0.70, 0.70, 0.70],
+    }
+}
+
+fn cor_hex(s: &str) -> Option<[u8; 3]> {
+    let s = s.strip_prefix('#')?;
+    if s.len() != 6 {
+        return None;
+    }
+    let v = u32::from_str_radix(s, 16).ok()?;
+    Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
+}
+
+pub fn info(q: &Quimica) -> InfoQuimica {
+    let cfg = q.config();
+    let tab = &q.tab;
+    // Posição de cada espécie dentro do seu grupo, para variar o brilho.
+    let mut vistos = vec![0u32; tab.grupos.len()];
+    let especies = cfg
+        .especies
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let g = tab.grupo[i];
+            let k = vistos[g as usize];
+            vistos[g as usize] += 1;
+            let cor = e.cor.as_deref().and_then(cor_hex).unwrap_or_else(|| {
+                let base = cor_grupo(&e.grupo);
+                // Alterna claro/escuro: 1.0, 0.75, 1.15, 0.6, ...
+                let f = [1.0, 0.72, 1.18, 0.58, 0.88, 1.3][k as usize % 6];
+                base.map(|c| ((c * f).min(1.0) * 255.0) as u8)
+            });
+            InfoEspecie {
+                nome: e.nome.clone(),
+                rotulo: e.rotulo.clone(),
+                grupo: g,
+                cor,
+                massa: e.massa,
+                carga: e.carga,
+                justificativa: e.justificativa.clone(),
+            }
+        })
+        .collect();
+    InfoQuimica {
+        nome: cfg.nome.clone(),
+        especies,
+        grupos: tab.grupos.clone(),
+        zonas: InfoZonas {
+            colunas: q.amb.colunas,
+            linhas: q.amb.linhas,
+            zona: q.amb.zona.clone(),
+            nomes: ZONAS.iter().map(|z| z.to_string()).collect(),
+            temperatura: q.amb.temperatura.clone(),
+            superficie: q.amb.superficie,
+        },
+        reacoes: cfg.reacoes.iter().map(|r| r.nome.clone()).collect(),
+    }
+}
+
+pub fn metricas(m: &Mundo) -> Option<Metricas> {
+    let mt = sopa_motor::quimica::metricas::calcular(m)?;
+    Some(Metricas {
+        tick: mt.tick,
+        vivas: mt.vivas,
+        contagem: mt.contagem,
+        por_zona: mt.por_zona,
+        maior_massa: mt.maior_massa,
+        reacoes: mt.reacoes,
+        erro_massa: mt.erro_massa,
+        energia_total: mt.energia_total,
+    })
+}
+
+pub fn ultimo_raio(m: &Mundo) -> Option<InfoRaio> {
+    let r = m.quimica.as_ref()?.estado.ultimo_raio?;
+    Some(InfoRaio {
+        tick: r.tick,
+        x: r.x,
+        y: r.y,
+    })
+}

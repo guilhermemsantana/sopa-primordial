@@ -4,9 +4,10 @@
 //! interface web em http://127.0.0.1:7878.
 //!
 //! ```text
-//! cargo run --release                         # abre (ou cria) worlds/primeiro
-//! cargo run --release -- --mundo outro        # outro universo
-//! cargo run --release -- --mundo novo --particulas 50000 --semente 42 --paredes
+//! cargo run --release                         # abre (ou cria) worlds/terra-primitiva
+//! cargo run --release -- --mundo outro        # outro universo (química, terra-primitiva.toml)
+//! cargo run --release -- --mundo seco --config config/meu.toml --semente 42
+//! cargo run --release -- --mundo livre --modo-livre --particulas 50000 --paredes
 //! ```
 
 mod persistencia;
@@ -16,7 +17,7 @@ mod web;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use sopa_motor::{Borda, ConfigMundo, Mundo, Regras};
+use sopa_motor::{Borda, ConfigMundo, ConfigQuimica, Mundo, Regras};
 use sopa_persistencia::universo::Universo;
 
 /// Opções de linha de comando.
@@ -26,6 +27,8 @@ struct Opcoes {
     pasta_mundos: PathBuf,
     porta: u16,
     // Usadas só ao criar um universo novo:
+    config: Option<PathBuf>,
+    modo_livre: bool,
     particulas: u32,
     semente: Option<u64>,
     tipos: u8,
@@ -39,22 +42,33 @@ USO:
   cargo run --release -- [opções]
 
 OPÇÕES:
-  --mundo NOME          universo a abrir ou criar (padrão: primeiro)
+  --mundo NOME          universo a abrir ou criar (padrão: terra-primitiva)
   --pasta-mundos DIR    onde ficam os universos (padrão: ./worlds)
   --porta N             porta HTTP local (padrão: 7878)
 
   Só ao criar um universo novo:
+  --config ARQ.toml     química a usar (padrão: config/terra-primitiva.toml,
+                        embutido no executável)
+  --semente N           substitui a semente do arquivo de configuração
+
+  Modo livre (o Particle Life original, sem química):
+  --modo-livre          cria um universo de partículas com matriz aleatória
   --particulas N        número de partículas (padrão: 20000)
-  --semente N           semente (padrão: derivada do relógio, e gravada na gênese)
+  --semente N           semente (padrão: derivada do relógio)
   --tipos N             número de tipos de partícula (padrão: 6)
   --paredes             bordas com paredes em vez de toroidais
 ";
 
+/// Configuração padrão, embutida para `cargo run --release` funcionar de qualquer pasta.
+const TERRA_PRIMITIVA: &str = include_str!("../../../config/terra-primitiva.toml");
+
 fn ler_opcoes() -> Result<Opcoes> {
     let mut o = Opcoes {
-        mundo: "primeiro".into(),
+        mundo: "terra-primitiva".into(),
         pasta_mundos: PathBuf::from("worlds"),
         porta: 7878,
+        config: None,
+        modo_livre: false,
         particulas: 20_000,
         semente: None,
         tipos: 6,
@@ -74,6 +88,8 @@ fn ler_opcoes() -> Result<Opcoes> {
             "--semente" => o.semente = Some(valor()?.parse().context("--semente")?),
             "--tipos" => o.tipos = valor()?.parse().context("--tipos")?,
             "--paredes" => o.paredes = true,
+            "--config" => o.config = Some(valor()?.into()),
+            "--modo-livre" => o.modo_livre = true,
             "-h" | "--help" | "--ajuda" => {
                 print!("{AJUDA}");
                 std::process::exit(0);
@@ -87,8 +103,21 @@ fn ler_opcoes() -> Result<Opcoes> {
     Ok(o)
 }
 
-/// Cria um mundo novo com densidade de referência (~30 vizinhos por partícula).
-fn mundo_inicial(o: &Opcoes) -> Result<Mundo> {
+/// Cria um mundo químico a partir do TOML (o padrão vem embutido).
+fn mundo_quimico(o: &Opcoes) -> Result<Mundo> {
+    let texto = match &o.config {
+        Some(c) => std::fs::read_to_string(c).with_context(|| format!("ler {}", c.display()))?,
+        None => TERRA_PRIMITIVA.to_string(),
+    };
+    let mut cfg = ConfigQuimica::de_toml(&texto).context("configuração da química")?;
+    if let Some(s) = o.semente {
+        cfg.mundo.semente = s;
+    }
+    Ok(Mundo::quimico(cfg)?)
+}
+
+/// Cria um mundo livre com densidade de referência (~30 vizinhos por partícula).
+fn mundo_livre(o: &Opcoes) -> Result<Mundo> {
     let semente = o.semente.unwrap_or_else(|| {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -156,12 +185,16 @@ fn main() -> Result<()> {
         }
         (u, m)
     } else {
-        let m = mundo_inicial(&o)?;
+        let m = if o.modo_livre {
+            mundo_livre(&o)?
+        } else {
+            mundo_quimico(&o)?
+        };
         tracing::info!(
             "criando universo '{}' em {} ({} partículas, semente {}, {}x{})",
             o.mundo,
             pasta.display(),
-            m.p.len(),
+            m.num_vivas(),
             m.config.semente,
             m.config.largura,
             m.config.altura

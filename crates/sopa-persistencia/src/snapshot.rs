@@ -11,13 +11,22 @@
 //!     3 = contadores: próximo id u32, época do layout u32
 //!     4 = partículas: n u32, depois colunas little-endian
 //!         id u32[n], tipo u8[n], x, y, vx, vy, massa, energia f32[n], idade u32[n]
+//!     5 = estado da química (JSON: configuração, balanço de massa, contagens)  [v2]
+//!     6 = campo de energia da química: n u32, f32[n]                          [v2]
 //! )
+//! ```
+//!
+//! Versão 2: acrescenta as seções 5 e 6 (mundos químicos). Um snapshot v1 é
+//! lido como antes (modo livre), então não há migração a fazer.
+//!
+//! ```text
 //! ```
 //!
 //! Seções desconhecidas são ignoradas na leitura, então versões futuras podem
 //! acrescentar seções sem quebrar leitores antigos. Migrações entre versões do
 //! formato serão funções `v1 -> v2` aplicadas na leitura.
 
+use sopa_motor::quimica::{EstadoQuimica, Quimica};
 use sopa_motor::{ConfigMundo, Mundo, Particulas, Regras};
 
 use crate::{Erro, Resultado, VERSAO_FORMATO};
@@ -27,6 +36,8 @@ const SECAO_CONFIG: u16 = 1;
 const SECAO_REGRAS: u16 = 2;
 const SECAO_CONTADORES: u16 = 3;
 const SECAO_PARTICULAS: u16 = 4;
+const SECAO_QUIMICA: u16 = 5;
+const SECAO_ENERGIA: u16 = 6;
 /// Nível de compressão zstd (rápido; snapshots acontecem com a simulação rodando).
 const NIVEL_ZSTD: i32 = 3;
 
@@ -59,7 +70,8 @@ pub fn codificar(m: &Mundo) -> Resultado<(Vec<u8>, [u8; 32])> {
     bruto.extend_from_slice(vm);
     bruto.extend_from_slice(&m.tick.to_le_bytes());
     bruto.extend_from_slice(&hash);
-    bruto.extend_from_slice(&4u16.to_le_bytes());
+    let secoes: u16 = if m.quimica.is_some() { 6 } else { 4 };
+    bruto.extend_from_slice(&secoes.to_le_bytes());
 
     secao(&mut bruto, SECAO_CONFIG, &serde_json::to_vec(&m.config)?);
     secao(&mut bruto, SECAO_REGRAS, &serde_json::to_vec(&m.regras)?);
@@ -82,6 +94,16 @@ pub fn codificar(m: &Mundo) -> Resultado<(Vec<u8>, [u8; 32])> {
         .iter()
         .for_each(|v| part.extend_from_slice(&v.to_le_bytes()));
     secao(&mut bruto, SECAO_PARTICULAS, &part);
+
+    if let Some(q) = &m.quimica {
+        secao(&mut bruto, SECAO_QUIMICA, &serde_json::to_vec(&q.estado)?);
+        let mut e = Vec::with_capacity(4 + q.energia.len() * 4);
+        e.extend_from_slice(&(q.energia.len() as u32).to_le_bytes());
+        q.energia
+            .iter()
+            .for_each(|v| e.extend_from_slice(&v.to_le_bytes()));
+        secao(&mut bruto, SECAO_ENERGIA, &e);
+    }
 
     let comprimido = zstd::encode_all(&bruto[..], NIVEL_ZSTD)?;
     Ok((comprimido, hash))
@@ -170,6 +192,7 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
     }
     let num_secoes = l.u16()?;
     let (mut config, mut regras, mut contadores, mut particulas) = (None, None, None, None);
+    let (mut quimica, mut energia) = (None, None);
     for _ in 0..num_secoes {
         let tipo = l.u16()?;
         let tam = l.u64()? as usize;
@@ -205,6 +228,12 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
                     idade,
                 });
             }
+            SECAO_QUIMICA => quimica = Some(serde_json::from_slice::<EstadoQuimica>(dados)?),
+            SECAO_ENERGIA => {
+                let mut s = Leitor { b: dados, o: 0 };
+                let n = s.u32()? as usize;
+                energia = Some(s.vec_f32(n)?);
+            }
             _ => {} // seção de versão futura: ignorada
         }
     }
@@ -216,7 +245,7 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
         ));
     }
     let (proximo_id, epoca) = contadores.ok_or_else(|| falta("contadores"))?;
-    let m = Mundo::de_partes(
+    let mut m = Mundo::de_partes(
         config.ok_or_else(|| falta("config"))?,
         regras.ok_or_else(|| falta("regras"))?,
         cab.tick,
@@ -224,6 +253,13 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
         epoca,
         p,
     );
+    if let Some(estado) = quimica {
+        estado
+            .config
+            .validar()
+            .map_err(|e| Erro::Snapshot(e.to_string()))?;
+        m.quimica = Some(Box::new(Quimica::nova(estado, energia.unwrap_or_default())));
+    }
     if m.hash() != cab.hash_estado {
         return Err(Erro::Snapshot(
             "hash do estado não confere (arquivo corrompido?)".into(),
@@ -259,6 +295,26 @@ mod testes {
         assert_eq!(cab.tick, 50);
         assert_eq!(hash, restaurado.hash());
         for _ in 0..100 {
+            direto.passo();
+            restaurado.passo();
+        }
+        assert_eq!(direto.hash(), restaurado.hash());
+    }
+
+    #[test]
+    fn mundo_quimico_salva_e_continua_igual() {
+        let cfg = sopa_motor::ConfigQuimica::de_toml(include_str!(
+            "../../../config/terra-primitiva.toml"
+        ))
+        .unwrap();
+        let mut direto = Mundo::quimico(cfg).unwrap();
+        for _ in 0..300 {
+            direto.passo();
+        }
+        let (bytes, _) = codificar(&direto).unwrap();
+        let (_, mut restaurado) = decodificar(&bytes).unwrap();
+        assert!(restaurado.quimica.is_some());
+        for _ in 0..300 {
             direto.passo();
             restaurado.passo();
         }

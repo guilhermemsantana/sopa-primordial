@@ -335,6 +335,7 @@ impl Mundo {
                 semente,
                 tick,
             );
+            self.epoca_layout = self.epoca_layout.wrapping_add(1);
         }
         Ok(())
     }

@@ -3,4 +3,4 @@
 /**
  * Comportamento nas bordas do mundo.
  */
-export type Borda = "toroidal" | "paredes";
+export type Borda = "toroidal" | "paredes" | "toro_x";

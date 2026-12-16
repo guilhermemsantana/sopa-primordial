@@ -7,4 +7,4 @@ import type { Regras } from "./Regras";
  * Eventos que alteram o mundo. São aplicados numa fronteira de tick e gravados
  * na cadeia com esse tick; o replay aplica o mesmo evento no mesmo ponto.
  */
-export type Evento = { "tipo": "definir_regras", regras: Regras, } | { "tipo": "definir_interacao", a: number, b: number, interacao: Interacao, } | { "tipo": "definir_fisica", fisica: Fisica, };
+export type Evento = { "tipo": "definir_regras", regras: Regras, } | { "tipo": "definir_interacao", a: number, b: number, interacao: Interacao, } | { "tipo": "definir_fisica", fisica: Fisica, } | { "tipo": "injetar", especie: string, quantidade: number, x: number, y: number, raio: number, };
