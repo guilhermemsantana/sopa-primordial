@@ -106,6 +106,7 @@ pub struct Mundo {
     pub(crate) grid: Grid,
     pub(crate) fx: Vec<f32>,
     pub(crate) fy: Vec<f32>,
+    pub(crate) ordenado: crate::passo::Ordenado,
 }
 
 impl Mundo {
@@ -152,6 +153,7 @@ impl Mundo {
             grid: Grid::default(),
             fx: Vec::new(),
             fy: Vec::new(),
+            ordenado: Default::default(),
         }
     }
 
