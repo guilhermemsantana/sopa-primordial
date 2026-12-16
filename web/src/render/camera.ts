@@ -9,11 +9,11 @@ export class Camera {
   cy = 0;
   ppu = 1;
   private alvo = { cx: 0, cy: 0, ppu: 1 };
-  /** Tamanho do mundo e se ele é toroidal (o centro dá a volta). */
-  private mundo = { w: 1, h: 1, toro: true };
+  /** Tamanho do mundo e em que eixos ele dá a volta. */
+  private mundo = { w: 1, h: 1, toroX: true, toroY: true };
 
-  definirMundo(w: number, h: number, toro: boolean) {
-    this.mundo = { w, h, toro };
+  definirMundo(w: number, h: number, toroX: boolean, toroY: boolean) {
+    this.mundo = { w, h, toroX, toroY };
   }
 
   /**
@@ -21,10 +21,15 @@ export class Camera {
    * mundo preenche a tela (ele continua nas bordas, então não há "fora").
    */
   enquadrar(larguraTela: number, alturaTela: number, imediato = false) {
-    const { w, h, toro } = this.mundo;
-    const ppu = toro
-      ? Math.max(larguraTela / w, alturaTela / h)
-      : Math.min(larguraTela / w, alturaTela / h) * 0.95;
+    const { w, h, toroX, toroY } = this.mundo;
+    // Toro nos dois eixos: preenche a tela. Só em x (a costa): a altura cabe
+    // inteira e as laterais se repetem. Paredes: o mundo inteiro cabe.
+    const ppu =
+      toroX && toroY
+        ? Math.max(larguraTela / w, alturaTela / h)
+        : toroX
+          ? (alturaTela / h) * 0.92
+          : Math.min(larguraTela / w, alturaTela / h) * 0.95;
     this.alvo = { cx: w / 2, cy: h / 2, ppu };
     if (imediato) Object.assign(this, this.alvo);
   }
@@ -60,13 +65,15 @@ export class Camera {
     this.ppu += (this.alvo.ppu - this.ppu) * k;
     this.cx += (this.alvo.cx - this.cx) * k;
     this.cy += (this.alvo.cy - this.cy) * k;
-    if (this.mundo.toro) {
-      // Mantém o centro dentro do mundo, deslocando atual e alvo juntos.
-      const { w, h } = this.mundo;
+    // Mantém o centro dentro do mundo nos eixos que dão a volta.
+    const { w, h, toroX, toroY } = this.mundo;
+    if (toroX) {
       const ox = Math.floor(this.cx / w) * w;
-      const oy = Math.floor(this.cy / h) * h;
       this.cx -= ox;
       this.alvo.cx -= ox;
+    }
+    if (toroY) {
+      const oy = Math.floor(this.cy / h) * h;
       this.cy -= oy;
       this.alvo.cy -= oy;
     }

@@ -21,6 +21,8 @@ use crate::persistencia::{Pedido, UltimoSnapshot};
 const FRAMES_POR_SEGUNDO: f64 = 60.0;
 /// Intervalo entre mensagens de status.
 const INTERVALO_STATUS: Duration = Duration::from_millis(250);
+/// Intervalo entre métricas da química (um ponto por segundo nos gráficos).
+const INTERVALO_METRICAS: Duration = Duration::from_secs(1);
 /// Energia que corresponde ao brilho máximo no frame.
 const ENERGIA_BRILHO_MAX: f32 = 2.0;
 
@@ -46,6 +48,8 @@ pub struct Saidas {
     pub frame: watch::Sender<Option<Arc<FrameCodificado>>>,
     pub status: watch::Sender<Status>,
     pub estado: watch::Sender<Arc<MensagemServidor>>,
+    /// Métricas da química (uma vez por segundo).
+    pub metricas: watch::Sender<Option<Arc<MensagemServidor>>>,
     pub clientes: Arc<AtomicUsize>,
 }
 
@@ -62,9 +66,10 @@ pub fn status_inicial(mundo: &Mundo) -> Status {
         ticks_por_segundo: 0.0,
         pausado: false,
         velocidade: Velocidade::X1,
-        num_particulas: mundo.p.len() as u32,
+        num_particulas: mundo.num_vivas() as u32,
         energia_cinetica: 0.0,
         ultimo_snapshot: None,
+        ultimo_raio: None,
     }
 }
 
@@ -148,7 +153,11 @@ impl Sim {
                                 self.saidas
                                     .estado
                                     .send_replace(mensagem_estado(&self.info, &self.mundo));
-                                resposta("evento", true, "regra alterada", Some(bloco))
+                                let msg = match evento {
+                                    sopa_motor::Evento::Injetar { .. } => "intervenção aplicada",
+                                    _ => "regra alterada",
+                                };
+                                resposta("evento", true, msg, Some(bloco))
                             }
                             Err(e) => resposta("evento", false, format!("não gravado: {e}"), None),
                         }
@@ -180,7 +189,12 @@ impl Sim {
                 y: &m.p.y,
                 tipo: &m.p.tipo,
                 energia: &m.p.energia,
-                energia_max: ENERGIA_BRILHO_MAX,
+                // Na química toda molécula tem energia 1: brilho máximo.
+                energia_max: if m.quimica.is_some() {
+                    1.0
+                } else {
+                    ENERGIA_BRILHO_MAX
+                },
             },
         );
         self.saidas
@@ -198,16 +212,26 @@ impl Sim {
             ticks_por_segundo: tps,
             pausado: self.pausado,
             velocidade: self.velocidade,
-            num_particulas: self.mundo.p.len() as u32,
+            num_particulas: self.mundo.num_vivas() as u32,
             energia_cinetica: sopa_motor::passo::energia_cinetica(&self.mundo),
             ultimo_snapshot: (ultimo != u64::MAX).then_some(ultimo),
+            ultimo_raio: sopa_protocolo::quimica::ultimo_raio(&self.mundo),
         });
+    }
+
+    fn publicar_metricas(&self) {
+        if let Some(metricas) = sopa_protocolo::quimica::metricas(&self.mundo) {
+            self.saidas
+                .metricas
+                .send_replace(Some(Arc::new(MensagemServidor::Metricas { metricas })));
+        }
     }
 
     fn rodar(mut self, comandos: mpsc::Receiver<Comando>) {
         let mut proximo_tick = Instant::now();
         let mut ultimo_frame = Instant::now() - Duration::from_secs(1);
         let mut ultimo_status = Instant::now();
+        let mut ultimo_metricas = Instant::now() - INTERVALO_METRICAS;
         let mut ultimo_snapshot = Instant::now();
         let mut janela = (Instant::now(), self.mundo.tick);
         let mut tps = 0.0;
@@ -303,6 +327,13 @@ impl Sim {
                     self.publicar_status(if rodar || !self.pausado { tps } else { 0.0 });
                 }
                 ultimo_status = agora;
+            }
+            if ha_clientes
+                && self.mundo.quimica.is_some()
+                && agora.duration_since(ultimo_metricas) >= INTERVALO_METRICAS
+            {
+                self.publicar_metricas();
+                ultimo_metricas = agora;
             }
             if agora.duration_since(ultimo_snapshot) >= self.intervalo_snapshot {
                 let _ = self.persistencia.send(Pedido::Snapshot {

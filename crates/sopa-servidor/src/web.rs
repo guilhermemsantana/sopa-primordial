@@ -41,6 +41,7 @@ pub async fn servir(porta: u16, nome: String, universo: Universo, mundo: Mundo) 
         config: mundo.config.clone(),
         versao_motor: sopa_motor::VERSAO_MOTOR.to_string(),
         ramo: universo.ramo().to_string(),
+        quimica: mundo.quimica.as_deref().map(sopa_protocolo::quimica::info),
     };
     let intervalo_snapshot = Duration::from_secs(universo.config.snapshots.a_cada_segundos.max(10));
     let checkpoint_a_cada_ticks = universo.config.snapshots.checkpoint_a_cada_ticks;
@@ -51,6 +52,7 @@ pub async fn servir(porta: u16, nome: String, universo: Universo, mundo: Mundo) 
         frame: watch::channel(None).0,
         status: watch::channel(simulacao::status_inicial(&mundo)).0,
         estado: watch::channel(simulacao::mensagem_estado(&info, &mundo)).0,
+        metricas: watch::channel(None).0,
         clientes: Arc::new(AtomicUsize::new(0)),
     };
     let (comandos, h_sim) = simulacao::iniciar(simulacao::Parametros {
@@ -139,6 +141,7 @@ async fn conexao(mut socket: WebSocket, estado: Estado) {
     let mut frames = estado.saidas.frame.subscribe();
     let mut status = estado.saidas.status.subscribe();
     let mut info = estado.saidas.estado.subscribe();
+    let mut metricas = estado.saidas.metricas.subscribe();
     let mut encerrando = estado.encerrando.clone();
     let (tx_resp, mut rx_resp) = tmpsc::unbounded_channel::<MensagemServidor>();
     let mut em_transito: u32 = 0;
@@ -165,6 +168,14 @@ async fn conexao(mut socket: WebSocket, estado: Estado) {
                 if r.is_err() { break; }
                 let s = status.borrow_and_update().clone();
                 json(&MensagemServidor::Status { status: s })
+            }
+            r = metricas.changed() => {
+                if r.is_err() { break; }
+                let m = metricas.borrow_and_update().clone();
+                match m {
+                    Some(m) => json(&m),
+                    None => continue,
+                }
             }
             r = info.changed() => {
                 if r.is_err() { break; }

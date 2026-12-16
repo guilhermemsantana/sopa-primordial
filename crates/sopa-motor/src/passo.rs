@@ -14,7 +14,9 @@ use rayon::prelude::*;
 
 use crate::grid::Grid;
 use crate::mundo::{Mundo, Particulas};
-use crate::regras::{Interacao, Regras};
+use crate::quimica::config::Fase;
+use crate::quimica::{MORTO, Quimica};
+use crate::regras::Regras;
 use crate::rng;
 
 /// Cópia das colunas usadas no cálculo de forças, em ordem de célula do grid.
@@ -23,8 +25,12 @@ pub struct Ordenado {
     pub x: Vec<f32>,
     pub y: Vec<f32>,
     pub tipo: Vec<u8>,
+    pub id: Vec<u32>,
     pub fx: Vec<f32>,
     pub fy: Vec<f32>,
+    /// Parceiro de reação escolhido (índice no vetor de partículas) e reação.
+    pub cand_j: Vec<u32>,
+    pub cand_r: Vec<u16>,
 }
 
 impl Ordenado {
@@ -32,11 +38,13 @@ impl Ordenado {
         self.x.clear();
         self.y.clear();
         self.tipo.clear();
+        self.id.clear();
         for &i in &grid.indices {
             let i = i as usize;
             self.x.push(p.x[i]);
             self.y.push(p.y[i]);
             self.tipo.push(p.tipo[i]);
+            self.id.push(p.id[i]);
         }
     }
 }
@@ -48,6 +56,8 @@ struct Par {
     raio: f32,
     raio2: f32,
     inv_raio: f32,
+    /// Distância² de contato para reagir (0 = o par não reage).
+    contato2: f32,
 }
 
 /// Matriz de interação achatada (uma alocação contígua) para o laço quente.
@@ -57,19 +67,27 @@ struct TabelaInteracao {
 }
 
 impl TabelaInteracao {
-    fn nova(r: &Regras) -> Self {
+    fn nova(r: &Regras, q: Option<&Quimica>) -> Self {
         let n = r.num_tipos as usize;
-        let dados = r
-            .matriz
-            .iter()
-            .flatten()
-            .map(|i: &Interacao| Par {
-                forca: i.forca,
-                raio: i.raio,
-                raio2: i.raio * i.raio,
-                inv_raio: 1.0 / i.raio,
-            })
-            .collect();
+        let mut dados = Vec::with_capacity(n * n);
+        for (a, linha) in r.matriz.iter().enumerate() {
+            for (b, i) in linha.iter().enumerate() {
+                let contato2 = match q {
+                    Some(q) if q.tab.tem_par(a as u8, b as u8) => {
+                        let d = (q.tab.raio[a] + q.tab.raio[b]) * q.config().forcas.fator_contato;
+                        (d * d).min(i.raio * i.raio)
+                    }
+                    _ => 0.0,
+                };
+                dados.push(Par {
+                    forca: i.forca,
+                    raio: i.raio,
+                    raio2: i.raio * i.raio,
+                    inv_raio: 1.0 / i.raio,
+                    contato2,
+                });
+            }
+        }
         Self { n, dados }
     }
 
@@ -99,38 +117,62 @@ pub fn curva(q: f32, forca: f32, nucleo: f32) -> f32 {
 }
 
 pub fn passo(m: &mut Mundo) {
+    let mut quimica = m.quimica.take();
+    let semente = m.config.semente;
+    let tick = m.tick;
+    if let Some(q) = quimica.as_deref_mut() {
+        q.antes(&m.p, semente, tick);
+    }
+    let q = quimica.as_deref();
+
     let n = m.p.len();
     let espaco = m.espaco();
     let raio_max = m.regras.raio_maximo();
 
-    // 1. Grid espacial.
-    m.grid.reconstruir(&espaco, raio_max, &m.p.x, &m.p.y);
+    // 1. Grid espacial (partículas mortas ficam de fora).
+    m.grid
+        .reconstruir(&espaco, raio_max, &m.p.x, &m.p.y, &m.p.tipo);
 
     // 2. Forças: cada partícula calcula só a sua.
     //
     // Desempenho: copiamos posição e tipo para vetores ordenados por célula
     // (`ord`), então os vizinhos de uma célula ficam contíguos na memória.
-    // A ordem de soma continua (célula vizinha, índice), a mesma de antes:
-    // o resultado é idêntico bit a bit, só mais rápido.
+    //
+    // No modo química, o mesmo laço escolhe o parceiro de reação: entre os
+    // pares em contato que passaram no sorteio, o de menor sorteio.
+    m.fx.clear();
     m.fx.resize(n, 0.0);
+    m.fy.clear();
     m.fy.resize(n, 0.0);
     {
         let grid = &m.grid;
         let ord = &mut m.ordenado;
         ord.reunir(grid, &m.p);
-        let (ox, oy, ot) = (&ord.x, &ord.y, &ord.tipo);
-        let tabela = TabelaInteracao::nova(&m.regras);
+        let vivas = grid.indices.len();
+        let (ox, oy, ot, oid) = (&ord.x, &ord.y, &ord.tipo, &ord.id);
+        let tabela = TabelaInteracao::nova(&m.regras, q);
         let nucleo = m.regras.fisica.raio_nucleo;
-        ord.fx.resize(n, 0.0);
-        ord.fy.resize(n, 0.0);
-        ord.fx
-            .par_iter_mut()
-            .zip(ord.fy.par_iter_mut())
+        let indices = &grid.indices;
+        ord.fx.resize(vivas, 0.0);
+        ord.fy.resize(vivas, 0.0);
+        ord.cand_j.clear();
+        ord.cand_j.resize(vivas, u32::MAX);
+        ord.cand_r.clear();
+        ord.cand_r.resize(vivas, 0);
+        (
+            ord.fx.par_iter_mut(),
+            ord.fy.par_iter_mut(),
+            ord.cand_j.par_iter_mut(),
+            ord.cand_r.par_iter_mut(),
+        )
+            .into_par_iter()
             .enumerate()
-            .for_each(|(k, (fx_k, fy_k))| {
-                let (xi, yi, ti) = (ox[k], oy[k], ot[k]);
+            .for_each(|(k, (fx_k, fy_k, cj_k, cr_k))| {
+                let (xi, yi, ti, idi) = (ox[k], oy[k], ot[k], oid[k]);
                 let linha = tabela.linha(ti);
                 let (mut fx, mut fy) = (0.0f32, 0.0f32);
+                let mut melhor_u = f32::INFINITY;
+                let mut melhor_id = u32::MAX;
                 for &c in grid.vizinhas(grid.celula_ordenada(k)) {
                     let faixa = grid.faixa(c);
                     for j in faixa {
@@ -143,6 +185,36 @@ pub fn passo(m: &mut Mundo) {
                         if d2 >= par.raio2 || d2 == 0.0 {
                             continue;
                         }
+                        if d2 < par.contato2
+                            && let Some(q) = q
+                        {
+                            let idj = oid[j];
+                            let u = rng::uniforme(rng::par(
+                                semente,
+                                tick,
+                                idi,
+                                idj,
+                                rng::canal::REACAO_PAR,
+                            ));
+                            if u < melhor_u || (u == melhor_u && idj < melhor_id) {
+                                // Probabilidade na célula da molécula de menor id:
+                                // as duas pontas do par calculam o mesmo valor.
+                                let (xl, yl) = if idi < idj { (xi, yi) } else { (ox[j], oy[j]) };
+                                let cel = q.amb.celula(xl, yl);
+                                let nc = q.tab.num_celulas;
+                                let mut acum = 0.0;
+                                for &r in q.tab.do_par(ti, ot[j]) {
+                                    acum += q.tab.prob[r as usize * nc + cel];
+                                    if u < acum {
+                                        melhor_u = u;
+                                        melhor_id = idj;
+                                        *cj_k = indices[j];
+                                        *cr_k = r;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
                         let d = d2.sqrt();
                         // f / d numa divisão só: força ao longo de (dx, dy).
                         let f = curva(d * par.inv_raio, par.forca, nucleo) * par.raio / d;
@@ -153,22 +225,43 @@ pub fn passo(m: &mut Mundo) {
                 *fx_k = fx;
                 *fy_k = fy;
             });
-        // Devolve as forças para a ordem de id.
+        // Devolve as forças (e escolhas) para a ordem do vetor de partículas.
         for (k, &i) in grid.indices.iter().enumerate() {
             m.fx[i as usize] = ord.fx[k];
             m.fy[i as usize] = ord.fy[k];
         }
+        if let Some(qm) = quimica.as_deref_mut() {
+            qm.cand_j.clear();
+            qm.cand_j.resize(n, u32::MAX);
+            qm.cand_r.clear();
+            qm.cand_r.resize(n, 0);
+            for (k, &i) in grid.indices.iter().enumerate() {
+                qm.cand_j[i as usize] = ord.cand_j[k];
+                qm.cand_r[i as usize] = ord.cand_r[k];
+            }
+        }
     }
+    let q = quimica.as_deref();
 
     // 3. Integração (Euler semi-implícito) + ruído browniano + bordas.
+    //
+    // No modo química: o ruído cresce com a temperatura local (sqrt(T/T_ref)),
+    // gases sobem na água (bolhas) e moléculas dissolvidas caem da atmosfera (chuva).
     let fis = &m.regras.fisica;
     let dt = fis.dt;
     let atrito = libm::powf(0.5, dt / fis.meia_vida_atrito);
     let fator = fis.fator_forca;
     let amplitude = fis.temperatura * dt.sqrt();
-    let semente = m.config.semente;
-    let tick = m.tick;
-    let (largura, altura) = (espaco.largura, espaco.altura);
+    let externo = q.map(|q| {
+        let t_ref = q.config().fisica.temperatura_referencia;
+        let ruido: Vec<f32> = q
+            .amb
+            .temperatura
+            .iter()
+            .map(|&t| (t / t_ref).sqrt())
+            .collect();
+        (q, ruido)
+    });
     let fx = &m.fx;
     let fy = &m.fy;
     let p = &mut m.p;
@@ -179,23 +272,42 @@ pub fn passo(m: &mut Mundo) {
         p.vy.par_iter_mut(),
         p.idade.par_iter_mut(),
         p.id.par_iter(),
+        p.tipo.par_iter(),
         p.massa.par_iter(),
         fx.par_iter(),
         fy.par_iter(),
     )
         .into_par_iter()
-        .for_each(|(x, y, vx, vy, idade, &id, &massa, &fx, &fy)| {
+        .for_each(|(x, y, vx, vy, idade, &id, &tipo, &massa, &fx, &fy)| {
+            if tipo == MORTO {
+                return;
+            }
             let inv_m = 1.0 / massa;
+            let mut amp = amplitude;
+            let mut fy = fy;
+            if let Some((q, ruido)) = &externo {
+                let c = q.amb.celula(*x, *y);
+                amp *= ruido[c];
+                let sup = q.amb.superficie;
+                if sup > 0.0 {
+                    let f = &q.config().forcas;
+                    match q.tab.fase[tipo as usize] {
+                        Fase::Gas if *y > sup => fy -= f.empuxo_gas,
+                        Fase::Dissolvido if *y < sup => fy += f.chuva,
+                        _ => {}
+                    }
+                }
+            }
             let mut nvx = *vx * atrito + fx * fator * inv_m * dt;
             let mut nvy = *vy * atrito + fy * fator * inv_m * dt;
-            if amplitude > 0.0 {
+            if amp > 0.0 {
                 let (gx, gy) =
                     rng::gaussianas(rng::contador(semente, tick, id, rng::canal::BROWNIANO));
-                nvx += amplitude * gx * inv_m;
-                nvy += amplitude * gy * inv_m;
+                nvx += amp * gx * inv_m;
+                nvy += amp * gy * inv_m;
             }
-            let (px, nvx) = espaco.aplicar_borda(*x + nvx * dt, nvx, largura);
-            let (py, nvy) = espaco.aplicar_borda(*y + nvy * dt, nvy, altura);
+            let (px, nvx) = espaco.borda_x(*x + nvx * dt, nvx);
+            let (py, nvy) = espaco.borda_y(*y + nvy * dt, nvy);
             *x = px;
             *y = py;
             *vx = nvx;
@@ -203,6 +315,13 @@ pub fn passo(m: &mut Mundo) {
             *idade = idade.saturating_add(1);
         });
 
+    // 4. Reações, fontes e escapes (sequencial, em ordem de índice).
+    if let Some(qm) = quimica.as_deref_mut()
+        && qm.resolver(&mut m.p, &mut m.proximo_id, semente, tick)
+    {
+        m.epoca_layout = m.epoca_layout.wrapping_add(1);
+    }
+    m.quimica = quimica;
     m.tick += 1;
 }
 
@@ -220,7 +339,13 @@ pub fn energia_cinetica(m: &Mundo) -> f64 {
     let p = &m.p;
     let por_particula: Vec<f32> = (0..p.len())
         .into_par_iter()
-        .map(|i| 0.5 * p.massa[i] * (p.vx[i] * p.vx[i] + p.vy[i] * p.vy[i]))
+        .map(|i| {
+            if p.tipo[i] == MORTO {
+                0.0
+            } else {
+                0.5 * p.massa[i] * (p.vx[i] * p.vx[i] + p.vy[i] * p.vy[i])
+            }
+        })
         .collect();
     soma_deterministica(&por_particula)
 }

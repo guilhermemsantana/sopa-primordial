@@ -54,6 +54,10 @@ pub struct Genese {
     pub config: sopa_motor::ConfigMundo,
     pub regras: sopa_motor::Regras,
     pub num_particulas: u32,
+    /// Configuração completa da química (mundos químicos). O mundo inicial é
+    /// recriado dela, então o arquivo TOML original pode mudar sem efeito.
+    #[serde(default)]
+    pub quimica: Option<sopa_motor::ConfigQuimica>,
 }
 
 /// O que aconteceu ao abrir um universo.
@@ -121,6 +125,7 @@ impl Universo {
             config: mundo.config.clone(),
             regras: mundo.regras.clone(),
             num_particulas: mundo.p.len() as u32,
+            quimica: mundo.quimica.as_ref().map(|q| q.estado.config.clone()),
         };
         cadeia.anexar(
             RAMO_PRINCIPAL,
@@ -184,8 +189,11 @@ impl Universo {
                     |r| r.get(0),
                 )?;
                 let g: Genese = serde_json::from_slice(&payload)?;
-                let m = Mundo::novo(g.config, g.regras, g.num_particulas)
-                    .map_err(|e| Erro::Outro(e.to_string()))?;
+                let m = match g.quimica {
+                    Some(cfg) => Mundo::quimico(cfg),
+                    None => Mundo::novo(g.config, g.regras, g.num_particulas),
+                }
+                .map_err(|e| Erro::Outro(e.to_string()))?;
                 (m, 0)
             }
         };

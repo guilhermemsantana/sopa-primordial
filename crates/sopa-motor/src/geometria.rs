@@ -14,22 +14,21 @@ pub struct Espaco {
 }
 
 impl Espaco {
-    /// Diferença `b - a` no eixo, respeitando o envolvimento toroidal quando houver.
+    /// Diferença `b - a` num eixo, dando a volta se `envolve`.
     #[inline(always)]
-    pub fn delta(&self, a: f32, b: f32, tamanho: f32) -> f32 {
+    pub fn delta(envolve: bool, a: f32, b: f32, tamanho: f32) -> f32 {
         let d = b - a;
-        match self.borda {
-            Borda::Toroidal => {
-                let meio = tamanho * 0.5;
-                if d > meio {
-                    d - tamanho
-                } else if d < -meio {
-                    d + tamanho
-                } else {
-                    d
-                }
+        if envolve {
+            let meio = tamanho * 0.5;
+            if d > meio {
+                d - tamanho
+            } else if d < -meio {
+                d + tamanho
+            } else {
+                d
             }
-            Borda::Paredes => d,
+        } else {
+            d
         }
     }
 
@@ -37,17 +36,29 @@ impl Espaco {
     #[inline(always)]
     pub fn vetor(&self, ax: f32, ay: f32, bx: f32, by: f32) -> (f32, f32) {
         (
-            self.delta(ax, bx, self.largura),
-            self.delta(ay, by, self.altura),
+            Self::delta(self.borda.envolve_x(), ax, bx, self.largura),
+            Self::delta(self.borda.envolve_y(), ay, by, self.altura),
         )
+    }
+
+    /// Aplica a borda no eixo x.
+    #[inline(always)]
+    pub fn borda_x(&self, pos: f32, vel: f32) -> (f32, f32) {
+        Self::aplicar_borda(self.borda.envolve_x(), pos, vel, self.largura)
+    }
+
+    /// Aplica a borda no eixo y.
+    #[inline(always)]
+    pub fn borda_y(&self, pos: f32, vel: f32) -> (f32, f32) {
+        Self::aplicar_borda(self.borda.envolve_y(), pos, vel, self.altura)
     }
 
     /// Aplica a borda a uma coordenada e à velocidade correspondente.
     /// Devolve a nova (posição, velocidade).
     #[inline(always)]
-    pub fn aplicar_borda(&self, pos: f32, vel: f32, tamanho: f32) -> (f32, f32) {
-        match self.borda {
-            Borda::Toroidal => {
+    pub fn aplicar_borda(envolve: bool, pos: f32, vel: f32, tamanho: f32) -> (f32, f32) {
+        match envolve {
+            true => {
                 let mut p = pos;
                 if p < 0.0 {
                     p += tamanho;
@@ -63,7 +74,7 @@ impl Espaco {
                 }
                 (p, vel)
             }
-            Borda::Paredes => {
+            false => {
                 let mut p = pos;
                 let mut v = vel;
                 if p < 0.0 {

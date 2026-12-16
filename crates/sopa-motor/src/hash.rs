@@ -35,6 +35,15 @@ pub fn hash_estado(m: &Mundo) -> [u8; 32] {
     for v in &p.idade {
         h.update(&v.to_le_bytes());
     }
+    if let Some(q) = &m.quimica {
+        h.update(b"QUIMICA");
+        let estado = serde_json::to_vec(&q.estado).expect("estado serializável");
+        h.update(&(estado.len() as u64).to_le_bytes());
+        h.update(&estado);
+        for v in &q.energia {
+            h.update(&v.to_bits().to_le_bytes());
+        }
+    }
     *h.finalize().as_bytes()
 }
 

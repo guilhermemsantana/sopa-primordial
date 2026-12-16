@@ -9,3 +9,4 @@
 
 pub mod frame;
 pub mod mensagens;
+pub mod quimica;

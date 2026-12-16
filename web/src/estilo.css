@@ -68,3 +68,35 @@ button.principal { background: rgba(89, 240, 200, 0.16); border-color: rgba(89, 
 
 .dica { position: absolute; bottom: 12px; left: 12px; color: var(--fraco); font-size: 12px; pointer-events: none; text-shadow: 0 0 4px #000, 0 0 8px #000; }
 button.semente { padding: 0 6px; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 11px; }
+
+/* Painel da química (à esquerda) */
+.painel.quimica { left: 12px; right: auto; width: 268px; max-height: calc(100vh - 130px); overflow-y: auto; }
+.painel h2 { font-size: 14px; margin: 0 0 10px; }
+.painel h3 { font-size: 12px; font-weight: 600; color: var(--fraco); text-transform: uppercase; letter-spacing: 0.06em; margin: 16px 0 8px; }
+.serie { margin-bottom: 6px; }
+.serie-rotulo { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2px; }
+.serie-rotulo i, .zonas i, .especies i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+.valor { font-variant-numeric: tabular-nums; }
+.serie svg { display: block; cursor: crosshair; }
+.serie .eixo { stroke: rgba(255, 255, 255, 0.12); stroke-width: 1; }
+.serie .cursor { stroke: rgba(255, 255, 255, 0.35); stroke-width: 1; }
+table.zonas { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.zonas th, .zonas td { padding: 3px 4px; text-align: right; }
+.zonas td:first-child { text-align: left; color: var(--fraco); }
+.zonas th i { margin: 0; }
+.nota { color: var(--fraco); font-size: 12px; margin: 0 0 8px; }
+.intervencao { display: flex; gap: 6px; }
+.intervencao select, .intervencao input {
+  font: inherit; color: var(--texto); background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--borda); border-radius: 8px; padding: 5px 6px; min-width: 0;
+}
+.intervencao select { flex: 1; }
+.intervencao input { width: 64px; }
+.intervencao button.ativo { background: rgba(255, 209, 102, 0.25); border-color: rgba(255, 209, 102, 0.6); }
+details { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--borda); }
+summary { cursor: pointer; color: var(--fraco); }
+.especies { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.especies .tipo { display: flex; align-items: center; color: var(--texto); }
+.especies .fraco { margin-left: auto; font-variant-numeric: tabular-nums; }
+ol.reacoes { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 3px; }
+ol.reacoes li { display: flex; justify-content: space-between; gap: 8px; }

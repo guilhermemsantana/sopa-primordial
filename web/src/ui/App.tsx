@@ -5,6 +5,9 @@ import type { Conexao } from '../rede/conexao';
 import type { Velocidade } from '../tipos/Velocidade';
 import { PALETA } from '../render/paleta';
 import { aviso, conectado, fpsTela, infoMundo, regras, status } from '../estado/estado';
+import { PainelQuimica } from './Quimica';
+
+const NOME_BORDA = { toroidal: 'toroidais', paredes: 'paredes', toro_x: 'laterais dão a volta' } as const;
 
 interface Props {
   conexao: Conexao;
@@ -91,7 +94,7 @@ export function App({ conexao, enquadrar }: Props) {
           <dd>{s ? numero.format(s.tick) : '–'}</dd>
           <dt>Ticks/s</dt>
           <dd>{s ? decimal.format(s.ticks_por_segundo) : '–'}</dd>
-          <dt>Partículas</dt>
+          <dt>{info?.quimica ? 'Moléculas' : 'Partículas'}</dt>
           <dd>{s ? numero.format(s.num_particulas) : '–'}</dd>
           <dt>Energia cinética</dt>
           <dd>{s ? numero.format(Math.round(s.energia_cinetica)) : '–'}</dd>
@@ -112,11 +115,11 @@ export function App({ conexao, enquadrar }: Props) {
             )}
           </dd>
           <dt>Bordas</dt>
-          <dd>{info ? (info.config.borda === 'toroidal' ? 'toroidais' : 'paredes') : '–'}</dd>
+          <dd>{info ? NOME_BORDA[info.config.borda] : '–'}</dd>
           <dt>Último snapshot</dt>
           <dd>{s?.ultimo_snapshot != null ? `tick ${numero.format(s.ultimo_snapshot)}` : 'ao abrir'}</dd>
         </dl>
-        {regras.value && (
+        {regras.value && !info?.quimica && (
           <div class="legenda">
             {Array.from({ length: regras.value.num_tipos }, (_, i) => (
               <span key={i} class="tipo" title={`Tipo ${i}`}>
@@ -127,6 +130,8 @@ export function App({ conexao, enquadrar }: Props) {
           </div>
         )}
       </aside>
+
+      {info?.quimica && <PainelQuimica q={info.quimica} />}
 
       {!conectado.value && <div class="faixa">Sem conexão com o servidor. Tentando de novo…</div>}
       {aviso.value && <div class={aviso.value.erro ? 'aviso erro' : 'aviso'}>{aviso.value.texto}</div>}

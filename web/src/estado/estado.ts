@@ -20,3 +20,29 @@ export function mostrarAviso(texto: string, erro = false) {
   clearTimeout(timerAviso);
   timerAviso = setTimeout(() => (aviso.value = null), erro ? 6000 : 2500);
 }
+
+import type { Metricas } from '../tipos/Metricas';
+
+/** Métricas mais recentes da química. */
+export const metricas = signal<Metricas | null>(null);
+
+/** Série temporal por grupo (um ponto por segundo, últimos 10 minutos). */
+export interface Ponto {
+  tick: number;
+  grupos: number[];
+}
+export const MAX_PONTOS = 600;
+export const serie = signal<Ponto[]>([]);
+
+export function registrarMetricas(m: Metricas) {
+  const grupos: number[] = [];
+  for (const linha of m.por_zona) linha.forEach((v, g) => (grupos[g] = (grupos[g] ?? 0) + v));
+  const anterior = serie.value;
+  // Tick voltou (outro mundo ou replay): recomeça a série.
+  const base = anterior.length && anterior[anterior.length - 1].tick > m.tick ? [] : anterior;
+  serie.value = [...base.slice(-(MAX_PONTOS - 1)), { tick: m.tick, grupos }];
+  metricas.value = m;
+}
+
+/** Intervenção pendente: o próximo clique no mundo injeta esta espécie. */
+export const intervencao = signal<{ especie: string; quantidade: number } | null>(null);
