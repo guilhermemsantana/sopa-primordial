@@ -82,6 +82,19 @@ pub struct InfoQuimica {
     pub ligacoes: Vec<String>,
     /// Moléculas de várias partículas que podem ser injetadas.
     pub compostos: Vec<InfoComposto>,
+    /// Ribozimas da configuração (na ordem dos índices usados nas métricas).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<InfoRibozima>>", optional)]
+    pub ribozimas: Vec<InfoRibozima>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct InfoRibozima {
+    pub nome: String,
+    pub rotulo: String,
+    pub motivo: String,
+    pub justificativa: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -200,6 +213,62 @@ pub struct Metricas {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub pareamento: Option<MetricaPareamento>,
+    /// Ribozimas e linhagens de replicadores (etapa 3b).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub replicadores: Option<MetricaReplicadores>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MetricaReplicadores {
+    /// Células com cada ribozima ativa agora (mesma ordem de `InfoQuimica.ribozimas`).
+    pub ribozimas_ativas: Vec<u32>,
+    pub registros: u32,
+    pub familias_total: u32,
+    /// As famílias com mais cópias vivas (até 8).
+    pub familias: Vec<MetricaFamilia>,
+    /// Árvore das famílias mostradas (até 200 registros, os mais recentes).
+    pub arvore: Vec<NoLinhagem>,
+    pub transicao: Option<InfoTransicao>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MetricaFamilia {
+    pub raiz: u32,
+    /// Sequência da raiz (5'→3').
+    pub sequencia: String,
+    pub vivas: u32,
+    pub registros: u32,
+    pub geracao_max: u32,
+    pub ribozimas: u32,
+    /// Ticks vivos sem interrupção (0 se extinta).
+    #[ts(type = "number")]
+    pub ticks_viva: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NoLinhagem {
+    pub id: u32,
+    pub pai: Option<u32>,
+    pub familia: u32,
+    pub geracao: u32,
+    pub sequencia: String,
+    pub vivas: u32,
+    pub ribozima: Option<u8>,
+    #[ts(type = "number")]
+    pub nascimento: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct InfoTransicao {
+    #[ts(type = "number")]
+    pub tick: u64,
+    pub familia: u32,
+    pub geracao: u32,
 }
 
 /// Pares de bases e cópias por molde.

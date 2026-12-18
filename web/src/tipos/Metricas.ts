@@ -2,6 +2,7 @@
 import type { MetricaLipidios } from "./MetricaLipidios";
 import type { MetricaPareamento } from "./MetricaPareamento";
 import type { MetricaPolimero } from "./MetricaPolimero";
+import type { MetricaReplicadores } from "./MetricaReplicadores";
 
 /**
  * Métricas da química, enviadas uma vez por segundo.
@@ -30,4 +31,8 @@ ligacoes: Array<[number, number]>,
 /**
  * Pareamento de bases e cópia guiada por molde (mundos com RNA).
  */
-pareamento?: MetricaPareamento, };
+pareamento?: MetricaPareamento, 
+/**
+ * Ribozimas e linhagens de replicadores (etapa 3b).
+ */
+replicadores?: MetricaReplicadores, };

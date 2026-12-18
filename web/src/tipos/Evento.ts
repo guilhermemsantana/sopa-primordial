@@ -11,4 +11,4 @@ export type Evento = { "tipo": "definir_regras", regras: Regras, } | { "tipo": "
 /**
  * Profundidade do centro (só em 3D).
  */
-z?: number, raio: number, };
+z?: number, raio: number, } | { "tipo": "marco", nome: string, descricao: string, };

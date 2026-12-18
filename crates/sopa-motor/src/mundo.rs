@@ -106,6 +106,9 @@ pub enum Evento {
         z: f32,
         raio: f32,
     },
+    /// Marco observado pelo servidor (ex.: a transição para a fase 2). Não
+    /// muda o mundo: fica na cadeia para o histórico e o replay o ignora.
+    Marco { nome: String, descricao: String },
 }
 
 /// Erros ao criar ou modificar o mundo.
@@ -374,6 +377,7 @@ impl Mundo {
                 nova.fisica = fisica.clone();
                 nova
             }
+            Evento::Marco { .. } => self.regras.clone(),
         };
         nova.validar()?;
         Ok(nova)

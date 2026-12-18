@@ -429,6 +429,14 @@ mod testes {
                     u.gravar_evento(m.tick, &evento()).unwrap();
                     m.aplicar(&evento()).unwrap();
                 }
+                if m.tick == 130 {
+                    // Um marco (como a transição de fase) não muda o mundo.
+                    let marco = Evento::Marco {
+                        nome: "teste".into(),
+                        descricao: "marco".into(),
+                    };
+                    u.gravar_evento(m.tick, &marco).unwrap();
+                }
                 m.passo();
             }
             // "queda": sai sem encerrar
@@ -436,8 +444,8 @@ mod testes {
         let (_u, mut m, r) = Universo::abrir(&pasta).unwrap();
         assert!(!r.encerramento_limpo);
         assert_eq!(r.snapshot_tick, Some(50));
-        assert_eq!(r.eventos_reaplicados, 1);
-        assert_eq!(m.tick, 120); // retoma do último ponto registrado
+        assert_eq!(r.eventos_reaplicados, 2);
+        assert_eq!(m.tick, 130); // retoma do último ponto registrado
         while m.tick < 300 {
             m.passo();
         }
