@@ -17,11 +17,15 @@
 pub mod agregados;
 pub mod ambiente;
 pub mod config;
+pub mod dobramento;
 pub mod energia;
 pub mod ligacoes;
+pub mod linhagens;
 pub mod metricas;
 pub mod propriedades;
 pub mod reacoes;
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +36,9 @@ pub use reacoes::Tabelas;
 
 use crate::mundo::Particulas;
 use crate::rng;
+use config::Atividade;
 use ligacoes::NENHUMA;
+use linhagens::{Linhagens, NENHUM, Origem, SEM_ORIGEM};
 
 /// Tipo de uma partícula morta (vaga reaproveitável até a próxima compactação).
 pub const MORTO: u8 = 255;
@@ -72,6 +78,9 @@ pub struct EstadoQuimica {
     /// Contagens do pareamento de bases (etapa 3).
     #[serde(default, skip_serializing_if = "ContagemPareamento::vazia")]
     pub pareamento: ContagemPareamento,
+    /// Linhagens de RNA (etapa 3b).
+    #[serde(default, skip_serializing_if = "Linhagens::vazia")]
+    pub linhagens: Linhagens,
 }
 
 /// Quantos pares de bases se formaram e soltaram, e quantas ligações foram
@@ -101,6 +110,12 @@ pub struct Quimica {
     pub lig: Vec<[u32; 2]>,
     /// Par de bases de cada partícula ([`NENHUMA`] = sem par).
     pub par: Vec<u32>,
+    /// Linhagem de cada partícula: [registro da fita, registro do molde].
+    pub origem: Vec<Origem>,
+    /// Dobramento de cada sequência já vista (função pura da sequência; cache).
+    ribo_cache: BTreeMap<Vec<u8>, Dobra>,
+    /// Base presa na haste de um grampo da própria fita neste tick (derivado).
+    pub dobrada: Vec<bool>,
     // Derivados da configuração.
     pub amb: Ambiente,
     pub tab: Tabelas,
@@ -157,6 +172,9 @@ impl Quimica {
             energia,
             lig,
             par: Vec::new(),
+            origem: Vec::new(),
+            ribo_cache: BTreeMap::new(),
+            dobrada: Vec::new(),
             amb,
             tab,
             temp: Vec::new(),
@@ -186,6 +204,7 @@ impl Quimica {
     pub(crate) fn antes(&mut self, p: &Particulas, semente: u64, tick: u64) {
         self.lig.resize(p.len(), [NENHUMA; 2]);
         self.par.resize(p.len(), NENHUMA);
+        self.origem.resize(p.len(), SEM_ORIGEM);
         self.amb.atualizar(tick);
         let raio = energia::atualizar(
             &mut self.energia,
@@ -201,6 +220,7 @@ impl Quimica {
         }
         self.tab
             .contar_catalisadores(&self.amb, &p.tipo, [&p.x, &p.y, &p.z]);
+        self.varrer_fitas(p, tick);
         self.tab.atualizar_probabilidades(&self.amb, &self.energia);
     }
 
@@ -216,6 +236,7 @@ impl Quimica {
         let n = p.len();
         self.lig.resize(n, [NENHUMA; 2]);
         self.par.resize(n, NENHUMA);
+        self.origem.resize(n, SEM_ORIGEM);
         self.usado.clear();
         self.usado.resize(n, false);
         let mut nascimentos: Vec<Nascimento> = Vec::new();
@@ -335,6 +356,7 @@ impl Quimica {
                 p.idade[cursor] = 0;
                 self.lig[cursor] = [NENHUMA; 2];
                 self.par[cursor] = NENHUMA;
+                self.origem[cursor] = SEM_ORIGEM;
                 cursor += 1;
             } else {
                 p.id.push(id);
@@ -350,6 +372,7 @@ impl Quimica {
                 p.idade.push(0);
                 self.lig.push([NENHUMA; 2]);
                 self.par.push(NENHUMA);
+                self.origem.push(SEM_ORIGEM);
                 cursor = p.len();
             }
             if b.liga_anterior && anterior != usize::MAX {
@@ -362,7 +385,7 @@ impl Quimica {
         // Compacta quando há muitas vagas.
         let mortos = p.tipo.iter().filter(|&&t| t == MORTO).count();
         if mortos > 256 && mortos * 10 > p.len() {
-            compactar(p, &mut self.lig, &mut self.par);
+            compactar(p, &mut self.lig, &mut self.par, &mut self.origem);
             true
         } else {
             false
@@ -478,6 +501,272 @@ impl Quimica {
         matches!((a, b), (0, 3) | (3, 0) | (1, 2) | (2, 1))
     }
 
+    /// Produto dos fatores das ribozimas ligase ativas na célula `c`.
+    fn fator_ligase(&self, c: usize) -> f32 {
+        let nc = self.tab.num_celulas;
+        let mut f = 1.0;
+        for (z, a) in self.tab.atividade.iter().enumerate() {
+            if *a == Atividade::Ligase && self.tab.contagem_ribo[z * nc + c] > 0 {
+                f *= self.tab.fator_ribozima[z];
+            }
+        }
+        f
+    }
+
+    /// Letras (0..4) da fita que começa em `ini` (ponta 5'), ou None se alguma
+    /// conta não é base.
+    fn letras_fita(&self, p: &Particulas, fita: &[usize]) -> Option<Vec<u8>> {
+        let t = self.tab.par.as_ref()?;
+        fita.iter()
+            .map(|&k| {
+                let b = t.base[p.tipo[k] as usize];
+                (b != reacoes::SEM_BASE).then_some(b)
+            })
+            .collect()
+    }
+
+    fn texto(letras: &[u8]) -> String {
+        letras
+            .iter()
+            .map(|&b| reacoes::LETRAS[b as usize])
+            .collect()
+    }
+
+    /// Dobramento da sequência (com cache): ribozima e bases da haste.
+    fn dobra(&mut self, letras: &[u8]) -> &Dobra {
+        if !self.ribo_cache.contains_key(letras) {
+            if self.ribo_cache.len() > 100_000 {
+                self.ribo_cache.clear();
+            }
+            let e = dobramento::dobrar(letras);
+            let ribozima = self
+                .tab
+                .motivos
+                .iter()
+                .position(|m| m.presente(letras, &e))
+                .map(|k| k as u8);
+            let haste_min = self
+                .tab
+                .par
+                .as_ref()
+                .and_then(|t| t.grampo)
+                .map_or(usize::MAX, |g| g.0);
+            let haste = dobramento::hastes(&e, haste_min);
+            self.ribo_cache
+                .insert(letras.to_vec(), Dobra { ribozima, haste });
+        }
+        &self.ribo_cache[letras]
+    }
+
+    fn ribozima_de(&mut self, letras: &[u8]) -> Option<u8> {
+        if self.tab.motivos.is_empty() {
+            return None;
+        }
+        self.dobra(letras).ribozima
+    }
+
+    /// Temperatura local (a poça secando esquenta ao sol).
+    fn temperatura_local(&self, c: usize) -> f32 {
+        let mut temp = self.amb.temperatura[c];
+        if self.amb.zona[c] == ambiente::POCA
+            && let Some(t) = &self.tab.par
+        {
+            temp += t.aquecimento_secagem * self.amb.secura(c);
+        }
+        temp
+    }
+
+    /// Registro da fita que contém `m` (que está servindo de molde). Uma fita
+    /// sem registro, longa o bastante, vira raiz de uma família.
+    fn registro_do_molde(&mut self, p: &Particulas, m: usize, tick: u64) -> u32 {
+        let Some(cfg) = self.estado.config.linhagens.clone() else {
+            return NENHUM;
+        };
+        let atual = self.origem[m][0];
+        if atual != NENHUM && self.estado.linhagens.registro(atual).is_some() {
+            return atual;
+        }
+        let fita = ligacoes::fita(&self.lig, m);
+        if fita.len() < cfg.comprimento_minimo as usize {
+            return NENHUM;
+        }
+        let Some(letras) = self.letras_fita(p, &fita) else {
+            return NENHUM;
+        };
+        let ribo = self.ribozima_de(&letras);
+        let seq = Self::texto(&letras);
+        // Se ela mesma é uma cópia (ainda presa ao seu molde), entra como
+        // filha dele; senão, é a raiz de uma família nova.
+        let pai = self.pai_da_copia(&fita, &seq, &cfg);
+        let Some(id) = self.estado.linhagens.registrar(&cfg, pai, seq, ribo, tick) else {
+            return NENHUM;
+        };
+        for &k in &fita {
+            self.origem[k][0] = id;
+        }
+        id
+    }
+
+    /// Molde de que a fita é cópia, se for. O molde é o mais citado pelas
+    /// ligações guiadas da fita; pelo menos metade das letras precisa ter sido
+    /// ligada por ele (o resto pode ser um pedaço que já existia e serviu de
+    /// iniciador), e a fita precisa ser o complemento dele (antiparalelo) em
+    /// pelo menos `fracao_minima` das letras. A cópia pode ser parcial.
+    fn pai_da_copia(&self, fita: &[usize], seq: &str, cfg: &config::CfgLinhagens) -> Option<u32> {
+        let (molde, guiadas) = maioria(fita.iter().map(|&k| self.origem[k][1]))?;
+        let pai = self.estado.linhagens.registro(molde)?;
+        let minimo = (cfg.fracao_minima * fita.len() as f32).ceil() as usize;
+        (guiadas * 2 >= fita.len() && complementares(seq, &pai.sequencia) >= minimo)
+            .then_some(molde)
+    }
+
+    /// Percorre as fitas de RNA livres (sem pares com outras moléculas): conta
+    /// as ribozimas por célula e registra/atualiza as linhagens.
+    fn varrer_fitas(&mut self, p: &Particulas, tick: u64) {
+        self.tab.contagem_ribo.fill(0);
+        self.dobrada.clear();
+        self.dobrada.resize(p.len(), false);
+        let Some(t) = self.tab.par.as_ref() else {
+            return;
+        };
+        let base: Vec<u8> = t.base.clone();
+        let grampo = t.grampo;
+        let cfg_lin = self.estado.config.linhagens.clone();
+        if self.tab.motivos.is_empty() && cfg_lin.is_none() && grampo.is_none() {
+            return;
+        }
+        let nc = self.tab.num_celulas;
+        let mut vivas = vec![0u32; self.estado.linhagens.registros.len()];
+        for ini in 0..p.len() {
+            let ti = p.tipo[ini];
+            if ti == MORTO
+                || base[ti as usize] == reacoes::SEM_BASE
+                || self.lig[ini][ligacoes::ANTERIOR] != NENHUMA
+                || self.lig[ini][ligacoes::SEGUINTE] == NENHUMA
+            {
+                continue;
+            }
+            let fita = ligacoes::fita(&self.lig, ini);
+            // Grampos da própria fita, abaixo da fusão, prendem as bases da haste.
+            if let Some((_, fusao)) = grampo
+                && self.temperatura_local(self.amb.celula(p.x[ini], p.y[ini], p.z[ini])) < fusao
+                && let Some(letras) = self.letras_fita(p, &fita)
+            {
+                let haste = self.dobra(&letras).haste.clone();
+                for (k, &b) in fita.iter().zip(&haste) {
+                    if b {
+                        self.dobrada[*k] = true;
+                    }
+                }
+            }
+            // Numa dupla com outra fita (3 ou mais bases seguidas pareadas com
+            // outra cadeia), não dobra. Pares isolados e monômeros de passagem
+            // não contam.
+            let mut seguidas = 0;
+            let livre = fita.iter().all(|&k| {
+                let q = self.par[k];
+                let fora = q != NENHUMA
+                    && ligacoes::quantas(self.lig[q as usize]) > 0
+                    && !fita.contains(&(q as usize));
+                seguidas = if fora { seguidas + 1 } else { 0 };
+                seguidas < HELICE_MINIMA
+            });
+            if !livre {
+                continue;
+            }
+            let Some(letras) = self.letras_fita(p, &fita) else {
+                continue;
+            };
+            let ribo = self.ribozima_de(&letras);
+            if let Some(z) = ribo {
+                let c = self.amb.celula(p.x[ini], p.y[ini], p.z[ini]);
+                let v = &mut self.tab.contagem_ribo[z as usize * nc + c];
+                *v = v.saturating_add(1);
+            }
+            let Some(cfg) = &cfg_lin else { continue };
+            if fita.len() < cfg.comprimento_minimo as usize {
+                continue;
+            }
+            let minimo = (cfg.fracao_minima * fita.len() as f32).ceil() as usize;
+            let seq = Self::texto(&letras);
+            let lin = &mut self.estado.linhagens;
+            // Já é uma cópia registrada desta sequência?
+            let l = maioria(fita.iter().map(|&k| self.origem[k][0]));
+            if let Some((id, n)) = l
+                && n >= minimo
+                && let Ok(k) = lin.registros.binary_search_by_key(&id, |r| r.id)
+                && lin.registros[k].sequencia == seq
+            {
+                vivas[k] += 1;
+                continue;
+            }
+            // Cópia nova de um molde, ou uma cópia já registrada que mudou
+            // (variante: continua na família, na mesma geração).
+            let pai = self.pai_da_copia(&fita, &seq, cfg);
+            let base = match (pai, l) {
+                (None, Some((id, n))) if n >= minimo && id != NENHUM => Some(id),
+                _ => None,
+            };
+            if pai.is_none() && base.is_none() {
+                continue;
+            }
+            let lin = &mut self.estado.linhagens;
+            // No limite, `registrar` poda registros antigos: aí a ordem muda.
+            let podou = lin.registros.len() as u32 >= cfg.maximo_registros;
+            let novo = match (pai, base) {
+                (Some(m), _) => lin.registrar(cfg, Some(m), seq, ribo, tick),
+                (None, Some(b)) => lin.registrar_variante(cfg, b, seq, ribo, tick),
+                _ => None,
+            };
+            if let Some(id) = novo {
+                for &k in &fita {
+                    self.origem[k][0] = id;
+                }
+                if podou {
+                    vivas = self.recontar_vivas(p);
+                } else {
+                    let lin = &self.estado.linhagens;
+                    vivas.resize(lin.registros.len(), 0);
+                    let k = lin
+                        .registros
+                        .binary_search_by_key(&id, |r| r.id)
+                        .expect("acabou de registrar");
+                    vivas[k] += 1;
+                }
+            }
+        }
+        if let Some(cfg) = &cfg_lin {
+            vivas.resize(self.estado.linhagens.registros.len(), 0);
+            self.estado.linhagens.fechar_tick(cfg, &vivas, tick);
+        }
+    }
+
+    /// Recontagem simples depois de uma poda (rara): fitas livres cuja
+    /// sequência é a do registro de suas contas.
+    fn recontar_vivas(&self, p: &Particulas) -> Vec<u32> {
+        let lin = &self.estado.linhagens;
+        let mut vivas = vec![0u32; lin.registros.len()];
+        for ini in 0..p.len() {
+            if p.tipo[ini] == MORTO
+                || self.lig[ini][ligacoes::ANTERIOR] != NENHUMA
+                || self.lig[ini][ligacoes::SEGUINTE] == NENHUMA
+            {
+                continue;
+            }
+            let id = self.origem[ini][0];
+            if let Ok(k) = lin.registros.binary_search_by_key(&id, |r| r.id) {
+                let fita = ligacoes::fita(&self.lig, ini);
+                if self
+                    .letras_fita(p, &fita)
+                    .is_some_and(|l| Self::texto(&l) == lin.registros[k].sequencia)
+                {
+                    vivas[k] += 1;
+                }
+            }
+        }
+        vivas
+    }
+
     /// Estabilidade do par de `i` dividida pela do melhor par (0 se sem par).
     fn qualidade_par(&self, i: usize, p: &Particulas) -> f32 {
         let (Some(t), j) = (self.tab.par.as_ref(), self.par[i]) else {
@@ -502,6 +791,8 @@ impl Quimica {
     fn formar_par(&mut self, i: usize, j: usize) -> bool {
         if self.par[i] != NENHUMA
             || self.par[j] != NENHUMA
+            || self.dobrada.get(i) == Some(&true)
+            || self.dobrada.get(j) == Some(&true)
             || ligacoes::ligadas(&self.lig, i, j)
             || (ligacoes::quantas(self.lig[i]) == 0 && ligacoes::quantas(self.lig[j]) == 0)
         {
@@ -551,6 +842,13 @@ impl Quimica {
             {
                 continue;
             }
+            let ext = self.tab.par.as_ref().map_or(0, |t| t.extensao_molde) as usize;
+            if ext > 0
+                && ponta(&self.lig, i, ligacoes::SEGUINTE, ext) > ext
+                && ponta(&self.lig, j, ligacoes::ANTERIOR, ext) > ext
+            {
+                continue;
+            }
             let (ti, tj) = (p.tipo[i], p.tipo[j]);
             let Some(&r) = self
                 .tab
@@ -566,8 +864,11 @@ impl Quimica {
             // escala com a qualidade dos dois pares (estabilidade relativa ao
             // melhor par). É a principal fonte de fidelidade da cópia sem enzima.
             let qualidade = self.qualidade_par(i, p) * self.qualidade_par(j, p);
-            let prob =
-                (self.tab.prob[r * nc + c] * self.tab.reacoes[r].fator_molde * qualidade).min(1.0);
+            let prob = (self.tab.prob[r * nc + c]
+                * self.tab.reacoes[r].fator_molde
+                * qualidade
+                * self.fator_ligase(c))
+            .min(1.0);
             let u = rng::uniforme(rng::par(
                 semente,
                 tick,
@@ -588,6 +889,9 @@ impl Quimica {
                 continue;
             }
             ligacoes::ligar_dirigida(&mut self.lig, j, i);
+            let molde = self.registro_do_molde(p, mi, tick);
+            self.origem[i][1] = molde;
+            self.origem[j][1] = molde;
             self.estado.balanco.massa_implicita += massa;
             self.estado.contagem_ligacoes[k][0] += 1;
             let correta = self.par_correto(i, p) && self.par_correto(j, p);
@@ -640,10 +944,7 @@ impl Quimica {
                     estab += v;
                 }
             }
-            let mut temp = self.amb.temperatura[c];
-            if self.amb.zona[c] == ambiente::POCA {
-                temp += t.aquecimento_secagem * self.amb.secura(c);
-            }
+            let temp = self.temperatura_local(c);
             let arrhenius = libm::expf(
                 -t.energia_ativacao / 8.314e-3 * (1.0 / temp - 1.0 / t.temperatura_referencia),
             );
@@ -684,9 +985,21 @@ impl Quimica {
                 };
                 let r = self.tab.ligs[k].r_quebra as usize;
                 let c = self.amb.celula(p.x[i], p.y[i], p.z[i]);
-                let prob = self.tab.prob[r * nc + c];
+                let mut prob = self.tab.prob[r * nc + c];
                 if prob <= 0.0 {
                     continue;
+                }
+                // Numa hélice (dupla com outra fita ou haste de grampo) a
+                // espinha fica rígida e a hidrólise quase não acontece.
+                if self.tab.ligs[k].dirigida
+                    && let Some(t) = &self.tab.par
+                    && t.protecao_helice < 1.0
+                {
+                    let presa =
+                        |x: usize| self.par[x] != NENHUMA || self.dobrada.get(x) == Some(&true);
+                    if presa(i) && presa(j) {
+                        prob *= t.protecao_helice;
+                    }
                 }
                 let u = rng::uniforme(rng::par(
                     semente,
@@ -893,6 +1206,7 @@ impl Quimica {
         );
         self.lig.resize(p.len(), [NENHUMA; 2]);
         self.par.resize(p.len(), NENHUMA);
+        self.origem.resize(p.len(), SEM_ORIGEM);
         let massa = self.massa_molde(molde);
         for q in 0..quantidade {
             let bits = rng::contador(semente, tick, q, rng::canal::POSICAO ^ 0x1717);
@@ -939,6 +1253,7 @@ impl Quimica {
                 p.idade.push(0);
                 self.lig.push([NENHUMA; 2]);
                 self.par.push(NENHUMA);
+                self.origem.push(SEM_ORIGEM);
                 if k > 0 {
                     let n = p.len();
                     let dirigida = self.tab.dirigida(molde[k - 1], t);
@@ -974,7 +1289,12 @@ impl Quimica {
 }
 
 /// Remove as partículas mortas mantendo a ordem das vivas (e reaponta as ligações).
-pub fn compactar(p: &mut Particulas, lig: &mut Vec<[u32; 2]>, par: &mut Vec<u32>) {
+pub fn compactar(
+    p: &mut Particulas,
+    lig: &mut Vec<[u32; 2]>,
+    par: &mut Vec<u32>,
+    origem: &mut Vec<Origem>,
+) {
     let manter: Vec<bool> = p.tipo.iter().map(|&t| t != MORTO).collect();
     let mut novo = vec![NENHUMA; manter.len()];
     let mut k = 0u32;
@@ -998,6 +1318,13 @@ pub fn compactar(p: &mut Particulas, lig: &mut Vec<[u32; 2]>, par: &mut Vec<u32>
             *v = novo[*v as usize];
         }
     }
+    origem.resize(manter.len(), SEM_ORIGEM);
+    let mut k = 0;
+    origem.retain(|_| {
+        let m = manter[k];
+        k += 1;
+        m
+    });
     macro_rules! filtrar {
         ($($c:ident),*) => {$(
             let mut k = 0;
@@ -1005,4 +1332,70 @@ pub fn compactar(p: &mut Particulas, lig: &mut Vec<[u32; 2]>, par: &mut Vec<u32>
         )*};
     }
     filtrar!(id, tipo, x, y, z, vx, vy, vz, massa, energia, idade);
+}
+
+/// Valor mais frequente (exceto [`NENHUM`]) e quantas vezes aparece; em empate,
+/// o menor.
+fn maioria(it: impl Iterator<Item = u32>) -> Option<(u32, usize)> {
+    let mut cont: BTreeMap<u32, usize> = BTreeMap::new();
+    for v in it {
+        if v != NENHUM {
+            *cont.entry(v).or_default() += 1;
+        }
+    }
+    cont.into_iter()
+        .fold(None, |m: Option<(u32, usize)>, (v, n)| match m {
+            Some((_, mn)) if mn >= n => m,
+            _ => Some((v, n)),
+        })
+}
+
+/// Maior número de letras de `a` que pareiam (Watson–Crick) com `b`
+/// alinhada de forma antiparalela, sem lacunas, em qualquer deslocamento.
+fn complementares(a: &str, b: &str) -> usize {
+    let a: Vec<u8> = a.bytes().collect();
+    let b: Vec<u8> = b.bytes().rev().collect();
+    let pareia = |x: u8, y: u8| {
+        matches!(
+            (x, y),
+            (b'A', b'U') | (b'U', b'A') | (b'G', b'C') | (b'C', b'G')
+        )
+    };
+    let (na, nb) = (a.len() as isize, b.len() as isize);
+    (-(nb - 1)..na)
+        .map(|d| {
+            (0..na)
+                .filter(|&i| {
+                    let j = i - d;
+                    j >= 0 && j < nb && pareia(a[i as usize], b[j as usize])
+                })
+                .count()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// Bases seguidas pareadas com outra fita para contar como dupla (hélice).
+const HELICE_MINIMA: usize = 3;
+
+/// Dobramento de uma sequência: ribozima (se houver) e bases da haste.
+#[derive(Clone, Debug)]
+struct Dobra {
+    ribozima: Option<u8>,
+    haste: Vec<bool>,
+}
+
+/// Letras da fita a partir de `i` andando na direção `lado`, contando até
+/// `limite + 1` no máximo.
+fn ponta(lig: &[[u32; 2]], i: usize, lado: usize, limite: usize) -> usize {
+    let (mut n, mut k) = (1, i);
+    while n <= limite {
+        let prox = lig[k][lado];
+        if prox == NENHUMA {
+            break;
+        }
+        k = prox as usize;
+        n += 1;
+    }
+    n
 }

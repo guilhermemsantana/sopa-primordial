@@ -16,6 +16,7 @@
 //!     7 = ligações covalentes: n u32, [u32; 2][n] (u32::MAX = vaga livre)     [v3]
 //!     8 = profundidade (mundos 3D): n u32, z f32[n], vz f32[n]                [v4]
 //!     9 = pares de bases: n u32, u32[n] (u32::MAX = sem par)                  [v5]
+//!    10 = linhagens: n u32, [u32; 2][n] (registro da fita, do molde)        [v6]
 //! )
 //! ```
 //!
@@ -27,6 +28,8 @@
 //! Versão 5: acrescenta a seção 9 (pares de bases) e as vagas fixas (5', 3')
 //! nas cadeias de RNA. Snapshots anteriores são lidos sem pares, e as cadeias
 //! de RNA ganham sentido pela ordem das vagas (depois de conferir o hash).
+//! Versão 6: acrescenta a seção 10 (linhagem de cada partícula); os registros
+//! de linhagem vão no JSON da seção 5. Sem a seção, ninguém tem linhagem.
 //!
 //! Seções desconhecidas são ignoradas na leitura, então versões futuras podem
 //! acrescentar seções sem quebrar leitores antigos. Migrações entre versões do
@@ -47,6 +50,7 @@ const SECAO_ENERGIA: u16 = 6;
 const SECAO_LIGACOES: u16 = 7;
 const SECAO_PROFUNDIDADE: u16 = 8;
 const SECAO_PARES: u16 = 9;
+const SECAO_ORIGEM: u16 = 10;
 /// Nível de compressão zstd (rápido; snapshots acontecem com a simulação rodando).
 const NIVEL_ZSTD: i32 = 3;
 
@@ -84,8 +88,15 @@ pub fn codificar(m: &Mundo) -> Resultado<(Vec<u8>, [u8; 32])> {
         .quimica
         .as_ref()
         .is_some_and(|q| q.par.iter().any(|&v| v != u32::MAX));
-    let secoes: u16 =
-        if m.quimica.is_some() { 7 } else { 4 } + u16::from(tres_d) + u16::from(tem_pares);
+    let tem_origem = m.quimica.as_ref().is_some_and(|q| {
+        q.origem
+            .iter()
+            .any(|&o| o != sopa_motor::quimica::linhagens::SEM_ORIGEM)
+    });
+    let secoes: u16 = if m.quimica.is_some() { 7 } else { 4 }
+        + u16::from(tres_d)
+        + u16::from(tem_pares)
+        + u16::from(tem_origem);
     bruto.extend_from_slice(&secoes.to_le_bytes());
 
     secao(&mut bruto, SECAO_CONFIG, &serde_json::to_vec(&m.config)?);
@@ -141,6 +152,15 @@ pub fn codificar(m: &Mundo) -> Resultado<(Vec<u8>, [u8; 32])> {
                 .iter()
                 .for_each(|v| pr.extend_from_slice(&v.to_le_bytes()));
             secao(&mut bruto, SECAO_PARES, &pr);
+        }
+        if tem_origem {
+            let mut o = Vec::with_capacity(4 + q.origem.len() * 8);
+            o.extend_from_slice(&(q.origem.len() as u32).to_le_bytes());
+            for v in &q.origem {
+                o.extend_from_slice(&v[0].to_le_bytes());
+                o.extend_from_slice(&v[1].to_le_bytes());
+            }
+            secao(&mut bruto, SECAO_ORIGEM, &o);
         }
     }
 
@@ -233,6 +253,7 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
     let (mut config, mut regras, mut contadores, mut particulas) = (None, None, None, None);
     let (mut quimica, mut energia, mut ligacoes) = (None, None, None);
     let mut pares: Option<Vec<u32>> = None;
+    let mut origens: Option<Vec<[u32; 2]>> = None;
     let mut profundidade: Option<(Vec<f32>, Vec<f32>)> = None;
     for _ in 0..num_secoes {
         let tipo = l.u16()?;
@@ -293,6 +314,12 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
                 let n = s.u32()? as usize;
                 pares = Some(s.vec_u32(n)?);
             }
+            SECAO_ORIGEM => {
+                let mut s = Leitor { b: dados, o: 0 };
+                let n = s.u32()? as usize;
+                let v = s.vec_u32(2 * n)?;
+                origens = Some(v.chunks_exact(2).map(|c| [c[0], c[1]]).collect());
+            }
             _ => {} // seção de versão futura: ignorada
         }
     }
@@ -335,6 +362,14 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
                 ));
             }
             q.par = par;
+        }
+        if let Some(origem) = origens {
+            if origem.len() != m.p.len() {
+                return Err(Erro::Snapshot(
+                    "linhagens e partículas com tamanhos diferentes".into(),
+                ));
+            }
+            q.origem = origem;
         }
         m.quimica = Some(Box::new(q));
     }
@@ -457,7 +492,7 @@ mod testes {
     }
 
     #[test]
-    fn pares_de_bases_salvam_e_continuam_iguais() {
+    fn pares_de_bases_e_linhagens_salvam_e_continuam_iguais() {
         let mut direto = mundo_rna();
         for _ in 0..200 {
             direto.passo();
@@ -471,6 +506,9 @@ mod testes {
         let (bytes, _) = codificar(&direto).unwrap();
         let (_, mut restaurado) = decodificar(&bytes).unwrap();
         assert_eq!(restaurado.quimica.as_ref().unwrap().par, q.par);
+        // Linhagens: as fitas que serviram de molde ganharam registro.
+        assert!(!q.estado.linhagens.registros.is_empty());
+        assert_eq!(restaurado.quimica.as_ref().unwrap().origem, q.origem);
         for _ in 0..200 {
             direto.passo();
             restaurado.passo();

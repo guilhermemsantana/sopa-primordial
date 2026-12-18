@@ -64,6 +64,18 @@ pub fn hash_estado(m: &Mundo) -> [u8; 32] {
                 h.update(&l[1].to_le_bytes());
             }
         }
+        // Linhagens das partículas, só se existirem.
+        if q.origem
+            .iter()
+            .any(|&o| o != crate::quimica::linhagens::SEM_ORIGEM)
+        {
+            h.update(b"ORIGEM");
+            h.update(&(q.origem.len() as u64).to_le_bytes());
+            for o in &q.origem {
+                h.update(&o[0].to_le_bytes());
+                h.update(&o[1].to_le_bytes());
+            }
+        }
         // Pares de bases, também só se existirem.
         if q.par
             .iter()

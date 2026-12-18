@@ -5,8 +5,9 @@ use sopa_motor::quimica::Quimica;
 use sopa_motor::quimica::config::{ModoAmbiente, ZONAS};
 
 use crate::mensagens::{
-    InfoComposto, InfoCosta, InfoEspecie, InfoQuimica, InfoRaio, InfoZonas, MetricaLipidios,
-    MetricaPareamento, MetricaPolimero, Metricas,
+    InfoComposto, InfoCosta, InfoEspecie, InfoQuimica, InfoRaio, InfoRibozima, InfoTransicao,
+    InfoZonas, MetricaFamilia, MetricaLipidios, MetricaPareamento, MetricaPolimero,
+    MetricaReplicadores, Metricas, NoLinhagem,
 };
 
 /// Cor-base de cada grupo (RGB). Espécies do mesmo grupo variam o brilho.
@@ -114,7 +115,106 @@ pub fn info(q: &Quimica) -> InfoQuimica {
                 justificativa: c.justificativa.clone(),
             })
             .collect(),
+        ribozimas: cfg
+            .ribozimas
+            .iter()
+            .map(|r| InfoRibozima {
+                nome: r.nome.clone(),
+                rotulo: r.rotulo.clone(),
+                motivo: r.motivo.clone(),
+                justificativa: r.justificativa.clone(),
+            })
+            .collect(),
     }
+}
+
+/// Ribozimas ativas, famílias com mais cópias vivas e a árvore delas.
+fn replicadores(m: &Mundo) -> Option<MetricaReplicadores> {
+    use std::collections::BTreeSet;
+    let q = m.quimica.as_ref()?;
+    if q.tab.motivos.is_empty() && q.config().linhagens.is_none() {
+        return None;
+    }
+    let nc = q.tab.num_celulas;
+    let ribozimas_ativas = (0..q.tab.motivos.len())
+        .map(|z| {
+            q.tab.contagem_ribo[z * nc..(z + 1) * nc]
+                .iter()
+                .filter(|&&v| v > 0)
+                .count() as u32
+        })
+        .collect();
+    let lin = &q.estado.linhagens;
+    let mut fams: Vec<_> = lin.familias.iter().collect();
+    fams.sort_by_key(|f| {
+        (
+            std::cmp::Reverse(f.vivas),
+            std::cmp::Reverse(f.geracao_max),
+            std::cmp::Reverse(f.registros),
+            f.raiz,
+        )
+    });
+    fams.truncate(8);
+    let familias = fams
+        .iter()
+        .map(|f| MetricaFamilia {
+            raiz: f.raiz,
+            sequencia: lin
+                .registro(f.raiz)
+                .map(|r| r.sequencia.clone())
+                .unwrap_or_default(),
+            vivas: f.vivas,
+            registros: f.registros,
+            geracao_max: f.geracao_max,
+            ribozimas: f.ribozimas,
+            ticks_viva: f.viva_desde.map_or(0, |t| m.tick.saturating_sub(t)),
+        })
+        .collect();
+    // Árvore das 3 primeiras famílias: até 200 registros, os mais recentes,
+    // sempre com os ancestrais de quem aparece.
+    let mostrar: BTreeSet<u32> = fams.iter().take(3).map(|f| f.raiz).collect();
+    let mut ids: BTreeSet<u32> = BTreeSet::new();
+    for r in lin.registros.iter().rev() {
+        if ids.len() >= 200 {
+            break;
+        }
+        if !mostrar.contains(&r.familia) {
+            continue;
+        }
+        let mut atual = Some(r.id);
+        while let Some(id) = atual {
+            if !ids.insert(id) {
+                break;
+            }
+            atual = lin.registro(id).and_then(|x| x.pai);
+        }
+    }
+    let arvore = ids
+        .iter()
+        .filter_map(|&id| lin.registro(id))
+        .map(|r| NoLinhagem {
+            id: r.id,
+            pai: r.pai,
+            familia: r.familia,
+            geracao: r.geracao,
+            sequencia: r.sequencia.clone(),
+            vivas: r.vivas,
+            ribozima: r.ribozima,
+            nascimento: r.nascimento,
+        })
+        .collect();
+    Some(MetricaReplicadores {
+        ribozimas_ativas,
+        registros: lin.registros.len() as u32,
+        familias_total: lin.familias.len() as u32,
+        familias,
+        arvore,
+        transicao: lin.transicao.map(|t| InfoTransicao {
+            tick: t.tick,
+            familia: t.familia,
+            geracao: t.geracao,
+        }),
+    })
 }
 
 pub fn metricas(m: &Mundo) -> Option<Metricas> {
@@ -148,6 +248,7 @@ pub fn metricas(m: &Mundo) -> Option<Metricas> {
             razao_cabeca_cauda: mt.lipidios.razao_cabeca_cauda,
         },
         ligacoes: mt.ligacoes,
+        replicadores: replicadores(m),
         pareamento: m.quimica.as_ref().and_then(|q| {
             q.tab.par.as_ref()?;
             let c = &q.estado.pareamento;

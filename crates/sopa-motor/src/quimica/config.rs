@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 
 // Campos novos são omitidos quando vazios: assim o JSON (e o hash) de mundos
 // criados antes deles não muda.
+fn e_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
 fn e_zero_u8(v: &u8) -> bool {
     *v == 0
 }
@@ -54,6 +58,59 @@ pub struct ConfigQuimica {
     /// Pareamento de bases entre nucleotídeos e cópia por molde (etapa 3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pareamento: Option<CfgPareamento>,
+    /// Ribozimas: fitas de RNA que, dobradas com um motivo, catalisam (etapa 3b).
+    #[serde(default, rename = "ribozima", skip_serializing_if = "Vec::is_empty")]
+    pub ribozimas: Vec<CfgRibozima>,
+    /// Registro de linhagens (quem copiou quem) e critério da transição de fase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linhagens: Option<CfgLinhagens>,
+}
+
+/// O que uma ribozima faz.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Atividade {
+    /// Acelera a ligação guiada por molde (cópia) na sua célula.
+    Ligase,
+    /// Acelera a formação de ligações `ligacao` (peptídicas) na sua célula.
+    PeptidilTransferase,
+}
+
+/// Ribozima reconhecida por motivo: a fita dobrada (Nussinov) precisa ter um
+/// grampo com haste de pelo menos `haste_min` pares e o `motivo` no laço.
+/// A atividade é função só da sequência.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CfgRibozima {
+    pub nome: String,
+    pub rotulo: String,
+    pub atividade: Atividade,
+    /// Letras (A, G, C, U) que o laço precisa conter.
+    pub motivo: String,
+    pub haste_min: u32,
+    /// Multiplica a chance da reação catalisada na célula da ribozima.
+    pub fator: f32,
+    /// Tipo de ligação catalisado (a dirigida do RNA para a ligase).
+    pub ligacao: String,
+    pub justificativa: String,
+}
+
+/// Linhagens: cada fita copiada de um molde ganha um registro com o pai.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CfgLinhagens {
+    /// Fitas mais curtas não são registradas.
+    pub comprimento_minimo: u32,
+    /// Fração das letras que precisa ter vindo do mesmo molde para a fita
+    /// contar como cópia dele.
+    pub fracao_minima: f32,
+    /// Transição para a fase 2: uma família com esta geração de cópias...
+    pub geracoes_transicao: u32,
+    /// ...e cópias vivas sem interrupção por estes ticks.
+    pub ticks_transicao: u64,
+    /// Limite de registros guardados (os mais antigos sem cópias vivas saem).
+    pub maximo_registros: u32,
+    pub justificativa: String,
 }
 
 fn falso(v: &bool) -> bool {
@@ -95,7 +152,29 @@ pub struct CfgPareamento {
     /// Multiplica a chance da ligação dirigida entre dois monômeros pareados
     /// em posições vizinhas de um molde.
     pub fator_molde: f32,
+    /// Competição com o dobramento: as bases da haste de um grampo da própria
+    /// fita não pareiam com outras moléculas enquanto o grampo não derrete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grampo: Option<CfgGrampo>,
+    /// Multiplica a hidrólise de ligações com as duas bases numa hélice
+    /// (pareadas com outra fita ou na haste de um grampo). 1 = sem proteção.
+    #[serde(default = "um", skip_serializing_if = "e_um")]
+    pub protecao_helice: f32,
+    /// Comprimento máximo da fita mais curta numa ligação por molde (0 = sem
+    /// limite). A cópia sem enzima cresce por monômeros e oligos curtos
+    /// ativados; duas fitas longas raramente se alinham ponta com ponta.
+    #[serde(default, skip_serializing_if = "e_zero_u32")]
+    pub extensao_molde: u32,
     pub justificativa: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CfgGrampo {
+    /// Pares seguidos para a haste contar como grampo.
+    pub haste_min: u32,
+    /// Acima desta temperatura (K) o grampo derrete e as bases ficam livres.
+    pub fusao: f32,
 }
 
 fn zero_f32(v: &f32) -> bool {
@@ -596,9 +675,52 @@ impl ConfigQuimica {
             && pa.estabilizadores.values().all(|&v| faixa(v, 0.0, 10.0))
             && faixa(pa.mola, 0.0, 200.0)
             && faixa(pa.aquecimento_secagem, 0.0, 100.0)
-            && faixa(pa.fator_molde, 1.0, 1e4))
+            && faixa(pa.fator_molde, 1.0, 1e6)
+            && faixa(pa.protecao_helice, 0.0, 1.0)
+            && pa.extensao_molde <= 1000
+            && pa
+                .grampo
+                .as_ref()
+                .is_none_or(|g| (2..=20).contains(&g.haste_min) && faixa(g.fusao, 200.0, 500.0)))
         {
             return Err(erro("valor fora da faixa".into()));
+        }
+        Ok(())
+    }
+
+    fn validar_ribozimas(&self) -> Result<(), ErroConfig> {
+        if (!self.ribozimas.is_empty() || self.linhagens.is_some()) && self.pareamento.is_none() {
+            return Err(ErroConfig::Outro(
+                "ribozimas e linhagens precisam da seção [pareamento]".into(),
+            ));
+        }
+        for r in &self.ribozimas {
+            let erro = |msg: &str| ErroConfig::Outro(format!("ribozima {}: {msg}", r.nome));
+            if r.motivo.is_empty() || !r.motivo.chars().all(|c| "AGCU".contains(c)) {
+                return Err(erro("motivo com letras A, G, C, U"));
+            }
+            if !(2..=20).contains(&r.haste_min) {
+                return Err(erro("haste_min 2..20"));
+            }
+            if !(r.fator.is_finite() && (1.0..=1e4).contains(&r.fator)) {
+                return Err(erro("fator 1..10000"));
+            }
+            let Some(k) = self.ligacoes.iter().position(|l| l.nome == r.ligacao) else {
+                return Err(erro("ligação desconhecida"));
+            };
+            if r.atividade == Atividade::Ligase && !self.ligacoes[k].dirigida {
+                return Err(erro("a ligase age na ligação dirigida do RNA"));
+            }
+        }
+        if let Some(l) = &self.linhagens {
+            let ok = (2..=1000).contains(&l.comprimento_minimo)
+                && l.fracao_minima > 0.0
+                && l.fracao_minima <= 1.0
+                && (1..=1000).contains(&l.geracoes_transicao)
+                && (100..=100_000_000).contains(&l.maximo_registros);
+            if !ok {
+                return Err(ErroConfig::Outro("linhagens: valor fora da faixa".into()));
+            }
         }
         Ok(())
     }
@@ -650,9 +772,9 @@ impl ConfigQuimica {
                     c.nome
                 )));
             }
-            if c.contas.len() < 2 || c.contas.len() > 16 {
+            if c.contas.len() < 2 || c.contas.len() > 32 {
                 return Err(ErroConfig::Outro(format!(
-                    "composto {}: 2 a 16 contas",
+                    "composto {}: 2 a 32 contas",
                     c.nome
                 )));
             }
@@ -710,6 +832,7 @@ impl ConfigQuimica {
         if let Some(pa) = &self.pareamento {
             self.validar_pareamento(pa)?;
         }
+        self.validar_ribozimas()?;
         if !(0.01..=100.0).contains(&self.fisica.encontros) {
             return Err(ErroConfig::Outro("fisica.encontros: 0,01..100".into()));
         }

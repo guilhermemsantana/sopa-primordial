@@ -5,7 +5,8 @@
 //! ```
 //!
 //! Intervenção opcional (como o botão Injetar), por variável de ambiente:
-//! `INJETAR=especie,quantidade,x,y,raio,tick` (ex.: `INJETAR=CMP,300,200,280,60,1000`).
+//! `INJETAR=especie,quantidade,x,y,raio,tick[,z]` (ex.: `INJETAR=CMP,300,200,280,60,1000`;
+//! em 3D, uma poça: `INJETAR=ribozima_ligase,300,100,85,40,1000,250`).
 
 use std::time::Instant;
 
@@ -30,7 +31,7 @@ fn main() {
     println!("{} partículas, grupos: {:?}", m.num_vivas(), grupos);
     let inicio = Instant::now();
     let mut ultimo = Instant::now();
-    let injetar: Option<(String, u32, f32, f32, f32, u64)> =
+    let injetar: Option<(String, u32, f32, f32, f32, u64, f32)> =
         std::env::var("INJETAR").ok().map(|v| {
             let c: Vec<&str> = v.split(',').collect();
             (
@@ -40,10 +41,11 @@ fn main() {
                 c[3].parse().unwrap(),
                 c[4].parse().unwrap(),
                 c[5].parse().unwrap(),
+                c.get(6).map_or(0.0, |z| z.parse().unwrap()),
             )
         });
     while m.tick < ticks {
-        if let Some((e, q, x, y, r, t)) = &injetar
+        if let Some((e, q, x, y, r, t, z)) = &injetar
             && m.tick == *t
         {
             m.aplicar(&sopa_motor::Evento::Injetar {
@@ -51,7 +53,7 @@ fn main() {
                 quantidade: *q,
                 x: *x,
                 y: *y,
-                z: 0.0,
+                z: *z,
                 raio: *r,
             })
             .expect("injetar");
@@ -120,6 +122,30 @@ fn main() {
                         .filter(|(_, v)| **v > 0)
                         .map(|(z, v)| format!("{} {v}", ZONAS[z]))
                         .collect();
+                    let lin = &q.estado.linhagens;
+                    let nc = q.tab.num_celulas;
+                    let ativas: Vec<usize> = (0..q.tab.motivos.len())
+                        .map(|z| {
+                            q.tab.contagem_ribo[z * nc..(z + 1) * nc]
+                                .iter()
+                                .filter(|&&v| v > 0)
+                                .count()
+                        })
+                        .collect();
+                    let melhor = lin.familias.iter().max_by_key(|f| (f.vivas, f.geracao_max));
+                    let mais_velha = lin
+                        .familias
+                        .iter()
+                        .filter(|f| f.vivas > 0)
+                        .max_by_key(|f| (f.geracao_max, f.vivas));
+                    println!(
+                        "  replicadores: ribozimas ativas {ativas:?} | {} registros, {} famílias | mais cópias {:?} | geração mais alta viva {:?} | transição {:?}",
+                        lin.registros.len(),
+                        lin.familias.len(),
+                        melhor.map(|f| (f.raiz, f.vivas, f.geracao_max, f.viva_desde)),
+                        mais_velha.map(|f| (f.raiz, f.vivas, f.geracao_max, f.viva_desde)),
+                        lin.transicao
+                    );
                     println!(
                         "  RNA: pares agora [{}] | formados {} soltos {} | cópias por molde {} ({} certas)",
                         pz.join(", "),

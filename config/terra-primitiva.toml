@@ -1684,20 +1684,20 @@ dirigida = true
 justificativa = "Liga o fosfato de um nucleotídeo à ribose do seguinte: é a espinha do RNA. Cada ligação libera uma água (condensação), então é difícil em água livre e favorecida na secagem."
 
 [ligacao.formacao]
-probabilidade = 2e-3
+probabilidade = 2e-5
 energia_ativacao = 50.0
 delta_energia = 0.1
 expoente_agua = -4.0
 zonas = { argila = 40.0, atmosfera = 0.0 }
 catalisadores = { Mg = 3.0 }
-justificativa = "Na argila (montmorilonita), nucleotídeos ativados formam cadeias de 10 a 50 elos (Ferris 1996); em poças, ciclos de secagem também alongam cadeias (Deamer). Em água livre a condensação é desfavorável (a água empurra o equilíbrio para a hidrólise): o expoente -4 da água faz a taxa cair mais de 100 vezes entre a poça seca e o mar. Mg2+ ajuda a posicionar o fosfato. Tempo comprimido: taxa base 4x maior e custo de energia baixo (0,1), como se os nucleotídeos já viessem ativados (imidazolídeos, como nos experimentos de Ferris)."
+justificativa = "Na argila (montmorilonita), nucleotídeos ativados formam cadeias de 10 a 50 elos (Ferris 1996); em poças, ciclos de secagem também alongam cadeias (Deamer). Em água livre a condensação é desfavorável (a água empurra o equilíbrio para a hidrólise): o expoente -4 da água faz a taxa cair mais de 100 vezes entre a poça seca e o mar. Mg2+ ajuda a posicionar o fosfato. Custo de energia baixo (0,1), como se os nucleotídeos já viessem ativados (imidazolídeos, como nos experimentos de Ferris). Calibração da etapa 3b: a taxa base caiu de 2e-3 para 2e-5. Com a taxa antiga, a emenda sem molde alongava toda fita ao acaso e nenhuma ligase guardava a sequência por uma geração; na poça seca e na argila (x40) ainda se formam cadeias."
 
 [ligacao.quebra]
-probabilidade = 3e-5
+probabilidade = 3e-7
 energia_ativacao = 80.0
 expoente_agua = 3.0
 zonas = { argila = 0.3, atmosfera = 0.0 }
-justificativa = "A hidrólise do RNA precisa de água e acelera com o calor; adsorvido na argila, o RNA fica protegido (Franchi e Gallori 2005)."
+justificativa = "A hidrólise do RNA precisa de água e acelera com o calor; adsorvido na argila, o RNA fica protegido (Franchi e Gallori 2005). Calibração da etapa 3b: de 3e-5 para 3e-7. Com a taxa antiga, no calor da poça seca (345 K, ~80x mais rápida) uma ligase de 12 letras durava ~1000 ticks, menos que um ciclo de cópia. RNA real dura de dias a anos em água neutra; em hélice dura ainda mais (protecao_helice)."
 
 [[ligacao]]
 nome = "peptidica"
@@ -1726,6 +1726,15 @@ nome = "acido_graxo"
 rotulo = "ácido graxo (C10)"
 contas = ["carboxila", "cauda", "cauda_ponta"]
 justificativa = "Ácido decanoico: curto o bastante para se formar por síntese do tipo Fischer–Tropsch nas fontes (McCollom 1999) e longo o bastante para formar vesículas (Apel, Deamer e Mautner 2002)."
+
+# Intervenção opcional (fica gravada na cadeia): semeia uma ribozima ligase
+# para acelerar o aparecimento de replicadores. Sem ela, ligases precisam
+# surgir por acaso nas cadeias das poças e da argila.
+[[composto]]
+nome = "ribozima_ligase"
+rotulo = "ribozima ligase (GGGCGAAAGCCC)"
+contas = ["GMP", "GMP", "GMP", "CMP", "GMP", "AMP", "AMP", "AMP", "GMP", "CMP", "CMP", "CMP"]
+justificativa = "Grampo com haste G–C de 4 pares e laço GAAA: o motivo da ribozima ligase. Injetar algumas cópias numa poça é como o experimento de Lincoln e Joyce (2009), que partiram de ligases prontas para ver replicação e seleção."
 
 
 # ============================================================================
@@ -1932,9 +1941,74 @@ estabilizadores = { Mg = 0.5 }
 mola = 15.0
 # A poça rasa esquenta até 30 K quando seca ao sol: as duplas se separam no seco.
 aquecimento_secagem = 30.0
-# Dois nucleotídeos pareados em posições vizinhas de um molde se ligam 20x mais
-# fácil: o molde os segura alinhados (cópia não enzimática, Orgel; Szostak).
+# Dois nucleotídeos pareados em posições vizinhas de um molde se ligam 2000x mais
+# fácil que soltos: o molde os segura alinhados (cópia não enzimática, Orgel;
+# Szostak). Calibração da etapa 3b: a ligação livre caiu 100x e este fator
+# subiu 100x, então a cópia por molde tem a mesma chance de antes (0,04 por
+# tick em água) e a emenda ao acaso ficou rara.
 # A chance cai com o quadrado da qualidade de cada par: um mau pareamento trava
 # a ligação, e é isso que dá fidelidade (~8% de erro por letra) sem enzima.
-fator_molde = 20.0
+fator_molde = 2000.0
+# Uma fita que dobra sobre si mesma (grampo com haste de 3+ pares) prende as
+# bases da haste: elas não pareiam com outra fita enquanto o grampo não
+# derrete. É a competição real entre dobrar e servir de molde: RNAs muito
+# estruturados são maus moldes, e ribozimas ficam livres para agir. Perto das
+# fontes e nas poças secando ao sol o grampo derrete e a fita pode ser copiada.
+grampo = { haste_min = 3, fusao = 335.0 }
+# Numa hélice (dupla com outra fita ou haste de grampo) a espinha fica rígida e
+# o 2'-OH não alcança o fósforo: a hidrólise cai ~20 vezes. É por isso que RNA
+# dupla fita e RNAs bem dobrados duram muito mais que fita simples.
+protecao_helice = 0.05
+# Na cópia por molde, um dos lados da emenda tem no máximo 2 letras: a fita
+# cresce por nucleotídeos e dímeros ativados (como na extensão de primer de
+# Szostak). Sem esse limite, duas cópias prontas pareadas lado a lado num
+# molde longo se emendavam (concatâmeros) e as ligases viravam fitas longas
+# sem função.
+extensao_molde = 2
 justificativa = "Pareamento de Watson–Crick, empilhamento e separação térmica, simplificados. A cópia por molde sem enzimas é real, mas lenta e propensa a erro; aqui as taxas são comprimidas e o erro sai da competição entre pares certos e errados, não de um sorteio à parte."
+
+# ---------------------------------------------------------------------------
+# Etapa 3b: ribozimas e linhagens
+# ---------------------------------------------------------------------------
+# Uma fita de RNA livre dobra sobre si mesma (Nussinov: maximiza os pares
+# G–C, A–U e G–U, com laço mínimo de 3 letras). Se a estrutura tem um grampo
+# com haste de pelo menos `haste_min` pares e o `motivo` no laço, a fita é uma
+# ribozima e acelera uma reação na sua célula. A atividade é função só da
+# sequência: a mesma sequência tem sempre a mesma atividade.
+#
+# É uma abstração: ribozimas reais (ligase classe I, centro peptidil-
+# transferase do ribossomo) têm dezenas a centenas de letras. Aqui um motivo
+# curto num grampo estável faz o papel delas, para que surjam por acaso em
+# fitas de 10 a 20 letras e possam ser selecionadas.
+
+[[ribozima]]
+nome = "ligase"
+rotulo = "Ribozima ligase"
+atividade = "ligase"
+motivo = "GAAA"
+haste_min = 3
+fator = 100.0
+ligacao = "fosfodiester"
+justificativa = "Ribozimas ligase (Bartel e Szostak 1993) juntam fitas alinhadas num molde, o passo químico da replicação de RNA. Aqui uma fita com grampo e laço GAAA (tetralaço GNRA, comum em RNAs dobrados) acelera 100 vezes a cópia por molde na sua célula (a ligase real acelera milhões de vezes; aqui fica bem menos, porque ela age em toda a célula). Uma ligase que copia a própria família faz a família crescer: é a semente da seleção."
+
+[[ribozima]]
+nome = "peptidil_transferase"
+rotulo = "Ribozima peptidil-transferase"
+atividade = "peptidil_transferase"
+motivo = "UUCG"
+haste_min = 3
+fator = 5.0
+ligacao = "peptidica"
+justificativa = "No ribossomo, quem forma a ligação peptídica é o RNA (Nissen et al. 2000), e ribozimas selecionadas in vitro fazem o mesmo (Zhang e Cech 1997). Aqui uma fita com grampo e laço UUCG (tetralaço muito estável) acelera 5 vezes a formação de peptídeos na sua célula: é a primeira ponte entre o mundo de RNA e as proteínas."
+
+# Linhagens: cada fita copiada de um molde ganha um registro com o pai; a fita
+# que serviu de molde sem registro vira a raiz de uma família. A transição para
+# a fase 2 é a primeira família com 3 gerações de cópia e cópias vivas sem
+# interrupção por 20 mil ticks (o servidor grava um evento e um snapshot).
+[linhagens]
+comprimento_minimo = 6
+fracao_minima = 0.7
+geracoes_transicao = 3
+ticks_transicao = 20000
+maximo_registros = 20000
+justificativa = "Um replicador é uma família de fitas que se copia por gerações e persiste. Fitas com menos de 6 letras não carregam informação útil; 70% das letras do mesmo molde tolera os erros de cópia (~8% por letra). Três gerações seguidas (+, −, +) mostram cópia da cópia, e 20 mil ticks vivos mostram que a família não é um acaso passageiro."

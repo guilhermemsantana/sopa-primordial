@@ -86,6 +86,8 @@ struct Sim {
     passos_pendentes: u32,
     seq_frame: u32,
     frame_sujo: bool,
+    /// A transição para a fase 2 já foi gravada (evento e snapshot).
+    transicao_gravada: bool,
 }
 
 fn resposta(
@@ -133,6 +135,9 @@ impl Sim {
                 let _ = self.persistencia.send(pedido);
                 return; // a persistência responde quando terminar
             }
+            MensagemCliente::Evento {
+                evento: sopa_motor::Evento::Marco { .. },
+            } => resposta("evento", false, "marcos são gravados pelo servidor", None),
             MensagemCliente::Evento { evento } => {
                 // Valida antes de gravar: a cadeia só recebe eventos aplicáveis.
                 match self.mundo.regras_apos(&evento) {
@@ -168,6 +173,40 @@ impl Sim {
         };
         self.frame_sujo = true;
         let _ = resp.send(r);
+    }
+
+    /// Grava a transição para a fase 2 (primeira família de replicadores que
+    /// persiste) como um marco na cadeia, com um snapshot rotulado.
+    fn gravar_transicao(&mut self) {
+        let Some(t) = transicao(&self.mundo) else {
+            return;
+        };
+        self.transicao_gravada = true;
+        let descricao = format!(
+            "Fase 2: a família {} chegou à geração {} de cópias e se mantém viva há {} ticks",
+            t.familia,
+            t.geracao,
+            self.mundo
+                .quimica
+                .as_ref()
+                .and_then(|q| q.config().linhagens.as_ref())
+                .map_or(0, |l| l.ticks_transicao)
+        );
+        tracing::info!("transição de fase no tick {}: {descricao}", self.mundo.tick);
+        let (tx, _rx) = mpsc::channel();
+        let _ = self.persistencia.send(Pedido::Evento {
+            tick: self.mundo.tick,
+            evento: sopa_motor::Evento::Marco {
+                nome: "transicao_fase_2".into(),
+                descricao,
+            },
+            resposta: tx,
+        });
+        let _ = self.persistencia.send(Pedido::Snapshot {
+            mundo: Box::new(self.mundo.clone()),
+            rotulo: Some("transição para a fase 2".into()),
+            cliente: None,
+        });
     }
 
     fn publicar_frame(&mut self) {
@@ -325,6 +364,9 @@ impl Sim {
                 }
                 self.mundo.passo();
                 self.frame_sujo = true;
+                if !self.transicao_gravada {
+                    self.gravar_transicao();
+                }
                 if self.checkpoint_a_cada_ticks > 0
                     && self.mundo.tick.is_multiple_of(self.checkpoint_a_cada_ticks)
                 {
@@ -391,7 +433,7 @@ pub struct Parametros {
 
 pub fn iniciar(p: Parametros) -> (mpsc::Sender<Comando>, std::thread::JoinHandle<()>) {
     let (tx, rx) = mpsc::channel();
-    let sim = Sim {
+    let mut sim = Sim {
         mundo: p.mundo,
         info: p.info,
         persistencia: p.persistencia,
@@ -404,10 +446,16 @@ pub fn iniciar(p: Parametros) -> (mpsc::Sender<Comando>, std::thread::JoinHandle
         passos_pendentes: 0,
         seq_frame: 0,
         frame_sujo: true,
+        transicao_gravada: false,
     };
+    sim.transicao_gravada = transicao(&sim.mundo).is_some();
     let h = std::thread::Builder::new()
         .name("simulacao".into())
         .spawn(move || sim.rodar(rx))
         .expect("thread da simulação");
     (tx, h)
+}
+
+fn transicao(m: &Mundo) -> Option<sopa_motor::quimica::linhagens::Transicao> {
+    m.quimica.as_ref()?.estado.linhagens.transicao
 }
