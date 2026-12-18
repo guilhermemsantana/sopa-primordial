@@ -209,3 +209,151 @@ fn diagnostico_pares() {
     }
     println!("{cont:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Etapa 3b: ribozimas e linhagens
+// ---------------------------------------------------------------------------
+
+use sopa_motor::quimica::dobramento;
+
+/// Grampo com haste G–C de 4 pares e laço GAAA: ligase.
+const LIGASE: &str = "GGGCGAAAGCCC";
+/// Mesmas letras, laço sem GAAA: inativa.
+const INATIVA: &str = "GGGCAGAAGCCC";
+
+fn com_fitas(mut cfg: ConfigQuimica, nome: &str, seq: &str, copias: u32) -> ConfigQuimica {
+    let nomes = |l: char| match l {
+        'A' => "AMP",
+        'G' => "GMP",
+        'C' => "CMP",
+        _ => "UMP",
+    };
+    cfg.compostos.push(Composto {
+        nome: nome.into(),
+        rotulo: nome.into(),
+        contas: seq.chars().map(|l| nomes(l).to_string()).collect(),
+        justificativa: "teste".into(),
+    });
+    cfg.inicial.push(Inicial {
+        especie: nome.into(),
+        quantidade: copias,
+        zona: "tudo".into(),
+    });
+    cfg
+}
+
+#[test]
+fn motivo_da_ligase_so_na_fita_ativa() {
+    let cfg = ConfigQuimica::de_toml(TERRA).unwrap();
+    let motivos: Vec<dobramento::Motivo> = cfg
+        .ribozimas
+        .iter()
+        .map(|r| dobramento::Motivo {
+            motivo: dobramento::letras(&r.motivo).unwrap(),
+            haste_min: r.haste_min as usize,
+        })
+        .collect();
+    let ativa = dobramento::letras(LIGASE).unwrap();
+    let inativa = dobramento::letras(INATIVA).unwrap();
+    assert_eq!(dobramento::atividade(&ativa, &motivos), Some(0));
+    assert_eq!(dobramento::atividade(&inativa, &motivos), None);
+}
+
+/// Bancada pequena (36 células) com moldes e muitas fitas `rib`: a ligase age
+/// na própria célula, então precisa estar perto dos moldes.
+fn bancada_ligase(rib: &str) -> ConfigQuimica {
+    // Taxas do mundo padrão: a cópia é lenta e a ligase faz diferença.
+    let mut cfg = com_fitas(bancada(298.0, "GCAUGCAUGC", 15, 150), "rib", rib, 80);
+    cfg.mundo.largura = 150.0;
+    cfg.mundo.altura = 150.0;
+    cfg
+}
+
+#[test]
+fn ligase_acelera_a_copia() {
+    // Mesmas fitas nos dois mundos; só muda se a ligase age (fator 10 ou 1).
+    let com = rodar(bancada_ligase(LIGASE), 3000);
+    let mut cfg = bancada_ligase(LIGASE);
+    cfg.ribozimas[0].fator = 1.0;
+    let sem = rodar(cfg, 3000);
+    let n = |m: &Mundo| m.quimica.as_ref().unwrap().estado.pareamento.ligacoes_molde;
+    println!("cópias com ligase {} sem {}", n(&com), n(&sem));
+    assert!(
+        n(&com) as f64 > 1.3 * n(&sem) as f64,
+        "com {} sem {}",
+        n(&com),
+        n(&sem)
+    );
+    // Fita sem o motivo: nenhuma célula com ligase.
+    let m = rodar(bancada_ligase(INATIVA), 10);
+    assert!(
+        m.quimica
+            .as_ref()
+            .unwrap()
+            .tab
+            .contagem_ribo
+            .iter()
+            .all(|&v| v == 0)
+    );
+}
+
+/// Roda com ciclos térmicos (como uma PCR): `frio` ticks a 298 K e `quente`
+/// ticks a `t_quente`. O calor separa a cópia do molde.
+fn rodar_ciclos(cfg: ConfigQuimica, ticks: u64, frio: u64, quente: u64, t_quente: f32) -> Mundo {
+    let mut m = Mundo::quimico(cfg).expect("mundo");
+    for t in 0..ticks {
+        let temp = if t % (frio + quente) < frio {
+            298.0
+        } else {
+            t_quente
+        };
+        m.quimica.as_mut().unwrap().amb.temperatura.fill(temp);
+        m.passo();
+    }
+    m
+}
+
+#[test]
+fn linhagens_registram_quem_copiou_quem() {
+    // Sem grampos e diferente do próprio complemento.
+    let molde = "GAAGACAGUC";
+    let m = rodar_ciclos(bancada_copia(molde), 12000, 1500, 100, 345.0);
+    let lin = &m.quimica.as_ref().unwrap().estado.linhagens;
+    let raizes: Vec<_> = lin.registros.iter().filter(|r| r.pai.is_none()).collect();
+    let filhos: Vec<_> = lin.registros.iter().filter(|r| r.pai.is_some()).collect();
+    let gmax = lin
+        .familias
+        .iter()
+        .map(|f| f.geracao_max)
+        .max()
+        .unwrap_or(0);
+    println!(
+        "registros {} raízes {} filhos {} geração máx {gmax}",
+        lin.registros.len(),
+        raizes.len(),
+        filhos.len(),
+    );
+    for f in filhos.iter().take(8) {
+        let pai = lin.registro(f.pai.unwrap()).unwrap();
+        println!(
+            "  {} (g{}) <- {} (g{})",
+            f.sequencia, f.geracao, pai.sequencia, pai.geracao
+        );
+    }
+    assert!(raizes.iter().any(|r| r.sequencia == molde));
+    assert!(filhos.len() >= 3, "poucas cópias registradas");
+    for f in &filhos {
+        let pai = lin.registro(f.pai.unwrap()).unwrap();
+        assert_eq!(f.geracao, pai.geracao + 1);
+        assert_eq!(f.familia, pai.familia);
+    }
+    // A maioria das cópias de primeira geração da raiz é o complemento dela.
+    let raiz = raizes.iter().find(|r| r.sequencia == molde).unwrap();
+    let g1: Vec<_> = filhos.iter().filter(|f| f.pai == Some(raiz.id)).collect();
+    let comp = complemento(molde);
+    let certas = g1
+        .iter()
+        .filter(|f| comp.contains(f.sequencia.as_str()) || f.sequencia.contains(comp.as_str()))
+        .count();
+    assert!(certas * 2 >= g1.len(), "{certas}/{}", g1.len());
+}

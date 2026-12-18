@@ -7,7 +7,8 @@
 use std::collections::BTreeMap;
 
 use super::ambiente::{Ambiente, POCA};
-use super::config::{ConfigQuimica, Fase};
+use super::config::{Atividade, ConfigQuimica, Fase};
+use super::dobramento::{Motivo, letras};
 
 /// Constante dos gases (kJ/(mol·K)).
 const R: f32 = 8.314e-3;
@@ -30,6 +31,8 @@ pub struct Reacao {
     /// posições vizinhas de um molde (só na ligação dirigida; 1 nas outras).
     pub fator_molde: f32,
     catalisadores: Vec<(usize, f32)>,
+    /// Ribozimas que aceleram esta reação: (índice da ribozima, fator).
+    ribozimas: Vec<(usize, f32)>,
     expoente_agua: f32,
     /// Parte da probabilidade que não muda com o tempo, por célula.
     estatica: Vec<f32>,
@@ -75,6 +78,12 @@ pub struct Tabelas {
     pub sumidouro: Vec<Vec<(u8, f32)>>,
     /// Pareamento de bases (None sem a seção `[pareamento]`).
     pub par: Option<TabelaPareamento>,
+    /// Motivos das ribozimas (na ordem da configuração).
+    pub motivos: Vec<Motivo>,
+    pub atividade: Vec<Atividade>,
+    pub fator_ribozima: Vec<f32>,
+    /// Ribozimas ativas em cada célula (ribozima × célula).
+    pub contagem_ribo: Vec<u16>,
 }
 
 /// Base de cada espécie no pareamento.
@@ -96,6 +105,8 @@ pub struct TabelaPareamento {
     pub mola: f32,
     pub aquecimento_secagem: f32,
     pub temperatura_referencia: f32,
+    /// (haste mínima, temperatura de fusão) do grampo, se há competição.
+    pub grampo: Option<(usize, f32)>,
 }
 
 impl TabelaPareamento {
@@ -230,6 +241,7 @@ impl Tabelas {
                 quebra: false,
                 pareia: false,
                 fator_molde: 1.0,
+                ribozimas: Vec::new(),
                 catalisadores: t
                     .catalisadores
                     .iter()
@@ -275,6 +287,14 @@ impl Tabelas {
                             && let Some(pa) = &cfg.pareamento
                         {
                             r.fator_molde = pa.fator_molde;
+                        }
+                        // Peptidil-transferase: acelera a formação desta ligação.
+                        for (z, rb) in cfg.ribozimas.iter().enumerate() {
+                            if rb.atividade == Atividade::PeptidilTransferase
+                                && rb.ligacao == l.nome
+                            {
+                                r.ribozimas.push((z, rb.fator));
+                            }
                         }
                         reacoes.push(r);
                     }
@@ -344,6 +364,7 @@ impl Tabelas {
                 mola: pa.mola,
                 aquecimento_secagem: pa.aquecimento_secagem,
                 temperatura_referencia: cfg.fisica.temperatura_referencia,
+                grampo: pa.grampo.as_ref().map(|g| (g.haste_min as usize, g.fusao)),
             }
         });
         assert!(reacoes.len() < u16::MAX as usize, "reações demais");
@@ -417,6 +438,17 @@ impl Tabelas {
             e_ligacao,
             mobilidade,
             par,
+            motivos: cfg
+                .ribozimas
+                .iter()
+                .map(|r| Motivo {
+                    motivo: letras(&r.motivo).expect("validado"),
+                    haste_min: r.haste_min as usize,
+                })
+                .collect(),
+            atividade: cfg.ribozimas.iter().map(|r| r.atividade).collect(),
+            fator_ribozima: cfg.ribozimas.iter().map(|r| r.fator).collect(),
+            contagem_ribo: vec![0; cfg.ribozimas.len() * nc],
         }
     }
 
@@ -486,6 +518,11 @@ impl Tabelas {
                 }
                 for &(cat, f) in &r.catalisadores {
                     if self.contagem_cat[cat * nc + c] > 0 {
+                        p *= f;
+                    }
+                }
+                for &(z, f) in &r.ribozimas {
+                    if self.contagem_ribo[z * nc + c] > 0 {
                         p *= f;
                     }
                 }

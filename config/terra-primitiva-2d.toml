@@ -1912,4 +1912,56 @@ aquecimento_secagem = 30.0
 # A chance cai com o quadrado da qualidade de cada par: um mau pareamento trava
 # a ligação, e é isso que dá fidelidade (~8% de erro por letra) sem enzima.
 fator_molde = 20.0
+# Uma fita que dobra sobre si mesma (grampo com haste de 3+ pares) prende as
+# bases da haste: elas não pareiam com outra fita enquanto o grampo não
+# derrete. É a competição real entre dobrar e servir de molde: RNAs muito
+# estruturados são maus moldes, e ribozimas ficam livres para agir. Perto das
+# fontes e nas poças secando ao sol o grampo derrete e a fita pode ser copiada.
+grampo = { haste_min = 3, fusao = 335.0 }
 justificativa = "Pareamento de Watson–Crick, empilhamento e separação térmica, simplificados. A cópia por molde sem enzimas é real, mas lenta e propensa a erro; aqui as taxas são comprimidas e o erro sai da competição entre pares certos e errados, não de um sorteio à parte."
+
+# ---------------------------------------------------------------------------
+# Etapa 3b: ribozimas e linhagens
+# ---------------------------------------------------------------------------
+# Uma fita de RNA livre dobra sobre si mesma (Nussinov: maximiza os pares
+# G–C, A–U e G–U, com laço mínimo de 3 letras). Se a estrutura tem um grampo
+# com haste de pelo menos `haste_min` pares e o `motivo` no laço, a fita é uma
+# ribozima e acelera uma reação na sua célula. A atividade é função só da
+# sequência: a mesma sequência tem sempre a mesma atividade.
+#
+# É uma abstração: ribozimas reais (ligase classe I, centro peptidil-
+# transferase do ribossomo) têm dezenas a centenas de letras. Aqui um motivo
+# curto num grampo estável faz o papel delas, para que surjam por acaso em
+# fitas de 10 a 20 letras e possam ser selecionadas.
+
+[[ribozima]]
+nome = "ligase"
+rotulo = "Ribozima ligase"
+atividade = "ligase"
+motivo = "GAAA"
+haste_min = 3
+fator = 100.0
+ligacao = "fosfodiester"
+justificativa = "Ribozimas ligase (Bartel e Szostak 1993) juntam fitas alinhadas num molde, o passo químico da replicação de RNA. Aqui uma fita com grampo e laço GAAA (tetralaço GNRA, comum em RNAs dobrados) acelera 100 vezes a cópia por molde na sua célula (a ligase real acelera milhões de vezes; aqui fica bem menos, porque ela age em toda a célula). Uma ligase que copia a própria família faz a família crescer: é a semente da seleção."
+
+[[ribozima]]
+nome = "peptidil_transferase"
+rotulo = "Ribozima peptidil-transferase"
+atividade = "peptidil_transferase"
+motivo = "UUCG"
+haste_min = 3
+fator = 5.0
+ligacao = "peptidica"
+justificativa = "No ribossomo, quem forma a ligação peptídica é o RNA (Nissen et al. 2000), e ribozimas selecionadas in vitro fazem o mesmo (Zhang e Cech 1997). Aqui uma fita com grampo e laço UUCG (tetralaço muito estável) acelera 5 vezes a formação de peptídeos na sua célula: é a primeira ponte entre o mundo de RNA e as proteínas."
+
+# Linhagens: cada fita copiada de um molde ganha um registro com o pai; a fita
+# que serviu de molde sem registro vira a raiz de uma família. A transição para
+# a fase 2 é a primeira família com 3 gerações de cópia e cópias vivas sem
+# interrupção por 20 mil ticks (o servidor grava um evento e um snapshot).
+[linhagens]
+comprimento_minimo = 6
+fracao_minima = 0.7
+geracoes_transicao = 3
+ticks_transicao = 20000
+maximo_registros = 20000
+justificativa = "Um replicador é uma família de fitas que se copia por gerações e persiste. Fitas com menos de 6 letras não carregam informação útil; 70% das letras do mesmo molde tolera os erros de cópia (~8% por letra). Três gerações seguidas (+, −, +) mostram cópia da cópia, e 20 mil ticks vivos mostram que a família não é um acaso passageiro."

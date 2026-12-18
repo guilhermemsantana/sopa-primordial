@@ -224,6 +224,7 @@ impl Mundo {
             contagem_ligacoes: vec![[0, 0]; cfg.ligacoes.len()],
             ultimo_raio: None,
             pareamento: Default::default(),
+            linhagens: Default::default(),
             config: cfg,
         };
         let mut q = Quimica::nova(estado, Vec::new(), Vec::new());
