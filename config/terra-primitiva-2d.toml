@@ -1593,7 +1593,7 @@ produtos = ["iminoacetonitrila"]
 subprodutos = { H2O = 2 }
 energia_ativacao = 60.0
 delta_energia = 0.0
-probabilidade = 0.02
+probabilidade = 0.1
 catalisadores = { Mg = 3.0 }
 zonas = { poca = 1.0, argila = 1.0, oceano = 0.0, fonte = 0.0, atmosfera = 0.0 }
 expoente_agua = -2.0
@@ -1606,7 +1606,7 @@ produtos = ["aminomalononitrila"]
 subprodutos = { H2O = 1 }
 energia_ativacao = 50.0
 delta_energia = 0.0
-probabilidade = 0.05
+probabilidade = 0.3
 catalisadores = { Mg = 3.0 }
 zonas = { poca = 1.0, argila = 1.0, oceano = 0.0, fonte = 0.0, atmosfera = 0.0 }
 expoente_agua = -2.0
@@ -1619,7 +1619,7 @@ produtos = ["DAMN"]
 subprodutos = { H2O = 1 }
 energia_ativacao = 50.0
 delta_energia = 0.0
-probabilidade = 0.05
+probabilidade = 0.3
 catalisadores = { Mg = 3.0 }
 zonas = { poca = 1.0, argila = 1.0, oceano = 0.0, fonte = 0.0, atmosfera = 0.0 }
 expoente_agua = -2.0
@@ -1632,7 +1632,7 @@ produtos = ["adenina"]
 subprodutos = { H2O = 1 }
 energia_ativacao = 50.0
 delta_energia = 0.0
-probabilidade = 0.05
+probabilidade = 0.3
 catalisadores = { Mg = 3.0 }
 zonas = { poca = 1.0, argila = 1.0, oceano = 0.0, fonte = 0.0, atmosfera = 0.0 }
 expoente_agua = -2.0

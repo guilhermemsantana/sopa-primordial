@@ -8,10 +8,11 @@ O universo roda continuamente num servidor local em Rust; a interface web só
 assiste e controla. Fechar o navegador não pausa nada. Desligar o servidor salva
 tudo, e ao religar ele continua exatamente de onde parou.
 
-> **Estado atual: fase 1a, química prebiótica.** Moléculas reagem numa fatia de
-> costa primitiva: raios fazem HCN e formaldeído (Miller–Urey), a chuva os leva ao
+> **Estado atual: início da fase 2, mundo de RNA.** Moléculas reagem numa costa
+> primitiva em 3D: raios fazem HCN e formaldeído (Miller–Urey), a chuva os leva ao
 > mar, onde surgem aminoácidos (Strecker), açúcares (formose), bases e
-> nucleotídeos. Polímeros (RNA, peptídeos) e lipídios chegam na etapa 2. O
+> nucleotídeos. Polímeros (RNA, peptídeos) e lipídios vieram na etapa 2; na etapa
+> 3a as fitas de RNA ganharam sentido, pareamento de bases e cópia por molde. O
 > Particle Life original continua disponível como "modo livre".
 
 ## Instalação no macOS
@@ -209,6 +210,63 @@ cargo run --release -p sopa-motor --example quimica -- config/terra-primitiva.to
 INJETAR=CMP,300,200,280,80,1000 cargo run --release -p sopa-motor --example quimica -- config/terra-primitiva.toml 30000 10000
 ```
 
+## Mundo de RNA (etapa 3a, início da fase 2)
+
+As fitas de RNA agora têm **sentido**: cada nucleotídeo guarda quem vem antes
+(ponta 5') e quem vem depois (ponta 3'), e a sequência é lida de 5' para 3'.
+Cada nucleotídeo também tem uma vaga de **pareamento de bases**, separada das
+ligações covalentes:
+
+| Par | Estabilidade | Observação |
+| --- | --- | --- |
+| G–C | 3 | três pontes de hidrogênio |
+| A–U | 2 | duas pontes |
+| G–U | 1 | oscilante (wobble), principal fonte de erro |
+| outros | 0,3 | quase não ficam |
+
+O par se forma no contato (pelo menos um dos dois numa cadeia) e solta com
+chance proporcional a exp(−estabilidade). Pares vizinhos na mesma dupla somam
+**empilhamento**, Mg²⁺ estabiliza e o **calor separa** (Arrhenius): perto das
+fontes e nas poças secando ao sol as duplas se abrem. É o ciclo térmico que
+separa a cópia do molde.
+
+**Cópia guiada por molde.** Dois nucleotídeos pareados em posições vizinhas de
+uma fita se ligam 20 vezes mais fácil, já na orientação antiparalela. A chance
+cai com o quadrado da qualidade de cada par, então um mau pareamento trava a
+ligação: na bancada, ~84% das ligações juntam duas letras certas (~8% de erro
+por letra, na faixa da cópia sem enzima medida em laboratório), e a cópia da
+cópia volta a ser trechos da fita original.
+
+**De onde vêm as letras.** As pirimidinas (C, U) seguem a rota de Powner e
+Sutherland da etapa 2. As purinas (A, G) ganharam a rota da **formamida** nas
+poças secando (HCN + água → formamida → oligômeros → DAMN → AICN → adenina),
+que é lenta e rara, como na química real. Para o mundo de RNA ter as quatro
+letras sem intervenção, as poças recebem uma injeção contínua e documentada de
+**nucleotídeos ativados** (`[[injecao]]` AMP, GMP, CMP, UMP no TOML), como se
+viessem de uma química de ativação que não simulamos.
+
+### O que observar
+
+- No painel, a seção **Mundo de RNA**: nucleotídeos livres por letra, pares de
+  bases agora e cópias por molde (com a fração certa).
+- Clique numa fita de RNA: o cartão mostra a sequência 5'→3' e, embaixo, a fita
+  pareada com ela, letra a letra. Os pares de bases aparecem como traços finos
+  e claros entre as fitas.
+- No mundo 3D padrão, em ~20 mil ticks há dezenas de pares e as primeiras
+  cópias por molde, quase todas nas poças e na argila e quase nunca no mar.
+- Para acelerar, injete nucleotídeos numa poça pela **Intervenção** (fica
+  gravado na cadeia de eventos), ou rode as bancadas de
+  `crates/sopa-motor/tests/rna.rs`.
+
+### Parâmetros para ajustar (`[pareamento]` no TOML)
+
+| Se... | Ajuste |
+| --- | --- |
+| as cópias são raras | `fator_molde` (multiplica a ligação guiada) |
+| as cópias erram demais | `outros` e `estabilidade.GU`, ou baixe `fator_molde` (dá tempo de o par errado soltar) |
+| as duplas não se separam | `aquecimento_secagem`, `energia_ativacao` ou `quebra` |
+| as duplas não se formam | `probabilidade`, `empilhamento` ou `estabilizadores` |
+
 ## Modo de desenvolvimento (hot reload na interface)
 
 Em dois terminais:
@@ -246,6 +304,11 @@ Os testes mais importantes:
   em água livre; um dímero hidrolisa mais em água livre; ligações respeitam a
   valência, são simétricas e nunca fecham ciclos; a massa se conserva com
   ligações; ácidos graxos soltos formam agregados com as caudas por dentro.
+- `crates/sopa-motor/tests/rna.rs`: uma fita injetada tem sentido e sequência;
+  o molde guia cópias complementares antiparalelas com fidelidade alta; duas
+  rodadas de cópia restauram o original; o calor separa as duplas.
+- `crates/sopa-persistencia/src/snapshot.rs`: pares de bases salvam e continuam
+  iguais; um snapshot v4 abre na v5.
 
 O relatório do benchmark fica em `target/criterion/report/index.html`.
 
