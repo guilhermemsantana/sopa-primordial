@@ -80,8 +80,29 @@ impl Linhagens {
             .map(|k| &self.registros[k])
     }
 
-    /// Cria um registro (raiz se `pai` é None). Devolve None no limite.
+    /// Registro de uma sequência: reaproveita o que já existe com o mesmo pai
+    /// e a mesma sequência (um registro é um tipo de fita na árvore; as
+    /// cópias vivas dele são contadas em `vivas`). Devolve None no limite.
     pub fn registrar(
+        &mut self,
+        cfg: &CfgLinhagens,
+        pai: Option<u32>,
+        sequencia: String,
+        ribozima: Option<u8>,
+        tick: u64,
+    ) -> Option<u32> {
+        if let Some(r) = self
+            .registros
+            .iter()
+            .find(|r| r.pai == pai && r.sequencia == sequencia)
+        {
+            return Some(r.id);
+        }
+        self.criar(cfg, pai, sequencia, ribozima, tick)
+    }
+
+    /// Cria um registro novo (raiz se `pai` é None). Devolve None no limite.
+    fn criar(
         &mut self,
         cfg: &CfgLinhagens,
         pai: Option<u32>,

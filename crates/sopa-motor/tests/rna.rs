@@ -347,13 +347,23 @@ fn linhagens_registram_quem_copiou_quem() {
         assert_eq!(f.geracao, pai.geracao + 1);
         assert_eq!(f.familia, pai.familia);
     }
-    // A maioria das cópias de primeira geração da raiz é o complemento dela.
+    // A maioria das cópias de primeira geração da raiz é um trecho do
+    // complemento dela, com no máximo um erro de cópia.
     let raiz = raizes.iter().find(|r| r.sequencia == molde).unwrap();
     let g1: Vec<_> = filhos.iter().filter(|f| f.pai == Some(raiz.id)).collect();
     let comp = complemento(molde);
     let certas = g1
         .iter()
-        .filter(|f| comp.contains(f.sequencia.as_str()) || f.sequencia.contains(comp.as_str()))
+        .filter(|f| quase_trecho(&f.sequencia, &comp))
         .count();
     assert!(certas * 2 >= g1.len(), "{certas}/{}", g1.len());
+}
+
+/// `s` é um trecho de `alvo` com no máximo uma letra trocada.
+fn quase_trecho(s: &str, alvo: &str) -> bool {
+    let (s, alvo) = (s.as_bytes(), alvo.as_bytes());
+    s.len() <= alvo.len()
+        && alvo
+            .windows(s.len())
+            .any(|w| w.iter().zip(s).filter(|(a, b)| a != b).count() <= 1)
 }

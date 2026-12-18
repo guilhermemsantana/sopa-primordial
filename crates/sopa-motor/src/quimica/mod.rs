@@ -704,19 +704,22 @@ impl Quimica {
                 continue;
             };
             let lin = &mut self.estado.linhagens;
-            let antes = lin.registros.len();
+            // No limite, `registrar` poda registros antigos: aí a ordem muda.
+            let podou = lin.registros.len() as u32 >= cfg.maximo_registros;
             if let Some(id) = lin.registrar(cfg, Some(molde), seq, ribo, tick) {
                 for &k in &fita {
                     self.origem[k][0] = id;
                 }
-                if lin.registros.len() != antes + 1 {
-                    // Houve poda: refaz o vetor de vivas na nova ordem.
+                if podou {
                     vivas = self.recontar_vivas(p);
-                }
-                if let Some(v) = vivas.get_mut(self.estado.linhagens.registros.len() - 1) {
-                    *v = 1;
                 } else {
-                    vivas.push(1);
+                    let lin = &self.estado.linhagens;
+                    vivas.resize(lin.registros.len(), 0);
+                    let k = lin
+                        .registros
+                        .binary_search_by_key(&id, |r| r.id)
+                        .expect("acabou de registrar");
+                    vivas[k] += 1;
                 }
             }
         }
