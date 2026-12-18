@@ -126,3 +126,17 @@ ol.reacoes li { display: flex; justify-content: space-between; gap: 8px; }
   background: rgba(255, 255, 255, 0.25);
   border-radius: 2px;
 }
+
+/* Replicadores e árvore de linhagens. */
+.marco { background: rgba(89, 240, 200, 0.12); border: 1px solid rgba(89, 240, 200, 0.4); border-radius: 8px; padding: 6px 8px; margin: 0 0 8px; font-size: 12px; }
+.familias tbody tr { cursor: pointer; }
+.familias tbody tr.escolhida td { background: rgba(255, 255, 255, 0.06); }
+.familias td.seq { text-align: left; color: var(--texto); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arvore { max-height: 260px; overflow: auto; border: 1px solid var(--borda); border-radius: 8px; padding: 4px; margin-bottom: 8px; }
+.arvore svg { display: block; }
+.arvore .ramo { fill: none; stroke: rgba(255, 255, 255, 0.25); stroke-width: 1; }
+.arvore .no { fill: #39414f; stroke: var(--painel); stroke-width: 1.5; }
+.arvore .no.viva { fill: var(--destaque); }
+.arvore .no.ribo { stroke: #ffd166; stroke-width: 2; }
+.arvore text { font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; fill: var(--fraco); }
+.arvore text.viva { fill: var(--texto); }

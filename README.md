@@ -8,11 +8,12 @@ O universo roda continuamente num servidor local em Rust; a interface web só
 assiste e controla. Fechar o navegador não pausa nada. Desligar o servidor salva
 tudo, e ao religar ele continua exatamente de onde parou.
 
-> **Estado atual: início da fase 2, mundo de RNA.** Moléculas reagem numa costa
+> **Estado atual: fase 2, mundo de RNA.** Moléculas reagem numa costa
 > primitiva em 3D: raios fazem HCN e formaldeído (Miller–Urey), a chuva os leva ao
 > mar, onde surgem aminoácidos (Strecker), açúcares (formose), bases e
 > nucleotídeos. Polímeros (RNA, peptídeos) e lipídios vieram na etapa 2; na etapa
-> 3a as fitas de RNA ganharam sentido, pareamento de bases e cópia por molde. O
+> 3a as fitas de RNA ganharam sentido, pareamento de bases e cópia por molde; na
+> 3b, ribozimas, linhagens e a detecção da transição para a fase 2. O
 > Particle Life original continua disponível como "modo livre".
 
 ## Instalação no macOS
@@ -267,6 +268,57 @@ viessem de uma química de ativação que não simulamos.
 | as duplas não se separam | `aquecimento_secagem`, `energia_ativacao` ou `quebra` |
 | as duplas não se formam | `probabilidade`, `empilhamento` ou `estabilizadores` |
 
+## Ribozimas, linhagens e a transição para a fase 2 (etapa 3b)
+
+**Dobramento.** Cada fita de RNA livre dobra sobre si mesma pelo algoritmo de
+Nussinov (maximiza os pares G–C, A–U e G–U, com laço mínimo de 3 letras). O
+dobramento é função só da sequência, então a mesma sequência tem sempre a mesma
+estrutura e a mesma atividade.
+
+**Grampos competem com o pareamento.** Abaixo de 335 K, as bases da haste de um
+grampo (3+ pares seguidos) ficam presas na própria fita e não pareiam com outra.
+É o dilema real do mundo de RNA: fitas muito estruturadas são más moldes, mas
+são elas que catalisam. Nas poças secando ao sol e perto das fontes o grampo
+derrete e a fita pode ser copiada.
+
+**Ribozimas por motivo** (`[[ribozima]]` no TOML). Uma fita livre cujo dobramento
+tem um grampo com o motivo no laço vira ribozima e age na sua célula:
+
+| Ribozima | Motivo | Efeito |
+| --- | --- | --- |
+| ligase | grampo com laço GAAA | cópia por molde 100× mais rápida |
+| peptidil-transferase | grampo com laço UUCG | formação de peptídeos 5× mais rápida |
+
+É uma abstração: ribozimas reais têm dezenas a centenas de letras. Um motivo
+curto num grampo estável faz o papel delas, para que possam surgir por acaso em
+fitas de 10 a 20 letras e ser selecionadas.
+
+**Linhagens.** Cada nucleotídeo guarda de que fita faz parte e qual molde o
+guiou na cópia. Uma fita que serve de molde vira a raiz de uma família; uma fita
+livre com 6+ letras, metade ou mais ligadas por um molde e complementar a ele
+(70% das letras), vira um registro filho, uma geração depois. Cópias parciais
+contam.
+
+**Transição para a fase 2.** Quando uma família chega à geração 3 de cópias e
+mantém cópias vivas sem interrupção por 20 mil ticks (`[linhagens]` no TOML), o
+servidor grava um **marco** na cadeia de eventos e um snapshot rotulado
+"transição para a fase 2". O marco não muda o mundo; o replay o ignora.
+
+### O que observar
+
+- Seção **Replicadores** no painel: ribozimas ativas (células), as famílias com
+  mais cópias vivas (★ = tem ribozima) e a **árvore de linhagens** da família
+  escolhida (clique numa linha). Bolinhas verdes têm cópias vivas; contorno
+  amarelo é ribozima. Passe o mouse para ver a sequência.
+- Para semear replicadores (intervenção gravada na cadeia): em Intervenção,
+  escolha **ribozima ligase (GGGCGAAAGCCC)**, quantidade 300, e injete numa poça.
+
+```sh
+# sem intervenção e com 300 ligases numa poça no tick 1000
+cargo run --release -p sopa-motor --example quimica -- config/terra-primitiva.toml 40000 5000
+INJETAR=ribozima_ligase,300,200,280,80,1000 cargo run --release -p sopa-motor --example quimica -- config/terra-primitiva.toml 40000 5000
+```
+
 ## Modo de desenvolvimento (hot reload na interface)
 
 Em dois terminais:
@@ -306,7 +358,11 @@ Os testes mais importantes:
   ligações; ácidos graxos soltos formam agregados com as caudas por dentro.
 - `crates/sopa-motor/tests/rna.rs`: uma fita injetada tem sentido e sequência;
   o molde guia cópias complementares antiparalelas com fidelidade alta; duas
-  rodadas de cópia restauram o original; o calor separa as duplas.
+  rodadas de cópia restauram o original; o calor separa as duplas; o motivo
+  da ligase só aparece na fita certa; a ligase acelera a cópia; as linhagens
+  registram quem copiou quem (com ciclos térmicos, como uma PCR).
+- `crates/sopa-motor/src/quimica/dobramento.rs` e `linhagens.rs`: estruturas
+  conhecidas do Nussinov; a transição exige gerações e continuidade.
 - `crates/sopa-persistencia/src/snapshot.rs`: pares de bases salvam e continuam
   iguais; um snapshot v4 abre na v5.
 

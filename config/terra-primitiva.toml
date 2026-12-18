@@ -1727,6 +1727,15 @@ rotulo = "ácido graxo (C10)"
 contas = ["carboxila", "cauda", "cauda_ponta"]
 justificativa = "Ácido decanoico: curto o bastante para se formar por síntese do tipo Fischer–Tropsch nas fontes (McCollom 1999) e longo o bastante para formar vesículas (Apel, Deamer e Mautner 2002)."
 
+# Intervenção opcional (fica gravada na cadeia): semeia uma ribozima ligase
+# para acelerar o aparecimento de replicadores. Sem ela, ligases precisam
+# surgir por acaso nas cadeias das poças e da argila.
+[[composto]]
+nome = "ribozima_ligase"
+rotulo = "ribozima ligase (GGGCGAAAGCCC)"
+contas = ["GMP", "GMP", "GMP", "CMP", "GMP", "AMP", "AMP", "AMP", "GMP", "CMP", "CMP", "CMP"]
+justificativa = "Grampo com haste G–C de 4 pares e laço GAAA: o motivo da ribozima ligase. Injetar algumas cópias numa poça é como o experimento de Lincoln e Joyce (2009), que partiram de ligases prontas para ver replicação e seleção."
+
 
 # ============================================================================
 # Fontes contínuas (partículas por tick) e escapes.

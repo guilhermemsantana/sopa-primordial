@@ -4,6 +4,7 @@ import { useState } from 'preact/hooks';
 import type { InfoQuimica } from '../tipos/InfoQuimica';
 import type { MetricaPareamento } from '../tipos/MetricaPareamento';
 import { intervencao, metricas, serie, type Ponto } from '../estado/estado';
+import { Replicadores } from './Replicadores';
 
 const NOME_GRUPO: Record<string, string> = {
   precursor: 'Precursores',
@@ -176,6 +177,7 @@ export function PainelQuimica({ q }: { q: InfoQuimica }) {
       )}
 
       {m?.pareamento && <PainelRna p={m.pareamento} contagem={m.contagem} q={q} />}
+      {m?.replicadores && <Replicadores r={m.replicadores} q={q} />}
 
       <h3>Onde estão</h3>
       <table class="zonas">
