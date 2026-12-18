@@ -4,6 +4,7 @@ import { useEffect } from 'preact/hooks';
 import type { Conexao } from '../rede/conexao';
 import type { Velocidade } from '../tipos/Velocidade';
 import { PALETA } from '../render/paleta';
+import type { Selecao } from '../render/renderizador';
 import { aviso, conectado, fpsTela, infoMundo, regras, selecao, status } from '../estado/estado';
 import { PainelQuimica } from './Quimica';
 
@@ -160,6 +161,34 @@ export function App({ conexao, enquadrar, focar, soltar }: Props) {
   );
 }
 
+/**
+ * Sequência de uma fita de RNA (5'→3') e, embaixo, a fita pareada com ela
+ * (lida de 3' para 5', alinhada letra a letra). A conta selecionada fica destacada.
+ */
+function SequenciaRna({ s, letra }: { s: Selecao; letra: (tipo: number) => string | undefined }) {
+  if (s.fita.length < 2 || !s.fita.every((c) => letra(c.tipo))) return null;
+  const pareadas = s.fita.filter((c) => c.par >= 0).length;
+  const linha = (f: (c: Selecao['fita'][number]) => string) =>
+    s.fita.map((c, k) => (
+      <span key={k} class={k === s.posicao ? 'atual' : undefined}>
+        {f(c)}
+      </span>
+    ));
+  return (
+    <div class="sequencia">
+      <div class="fraco">Fita de RNA com {s.fita.length} letras{pareadas ? `, ${pareadas} pareadas` : ''}</div>
+      <div class="mono">
+        5′-{linha((c) => letra(c.tipo)!)}-3′
+      </div>
+      {pareadas > 0 && (
+        <div class="mono">
+          3′-{linha((c) => (c.par >= 0 ? (letra(c.par) ?? '?') : '·'))}-5′
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Cartão da molécula selecionada: espécie, onde está e o tamanho da cadeia. */
 function CartaoMolecula({ focar, soltar }: { focar: () => void; soltar: () => void }) {
   const s = selecao.value!;
@@ -190,6 +219,7 @@ function CartaoMolecula({ focar, soltar }: { focar: () => void; soltar: () => vo
       {esp && <div class="fraco">{q!.grupos[esp.grupo]} · {decimal.format(esp.massa)} Da</div>}
       {zona && <div>Na {NOME_ZONA[zona] ?? zona}</div>}
       {s.tamanho > 1 && <div>Parte de uma molécula de {s.tamanho} contas ligadas</div>}
+      {q && <SequenciaRna s={s} letra={(t) => q.especies[t]?.letra} />}
       <div class="fraco mono">
         ({decimal.format(s.x)}, {decimal.format(s.y)}, {decimal.format(s.z)})
       </div>

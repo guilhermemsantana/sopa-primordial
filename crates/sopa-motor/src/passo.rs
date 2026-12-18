@@ -240,8 +240,7 @@ pub fn passo(m: &mut Mundo) {
                                 let nc = q.tab.num_celulas;
                                 let nl_j = onl[j];
                                 let par_j = q.par[indices[j] as usize];
-                                let ligadas_ij =
-                                    lig_i[0] == indices[j] || lig_i[1] == indices[j];
+                                let ligadas_ij = lig_i[0] == indices[j] || lig_i[1] == indices[j];
                                 // Formar ligação: as duas com vaga, sem par e ainda
                                 // não ligadas entre si. Parear: as duas
                                 // sem par, ao menos uma numa cadeia. Outras
@@ -257,10 +256,8 @@ pub fn passo(m: &mut Mundo) {
                                     && par_j == NENHUMA
                                     && (nl_i > 0 || nl_j > 0)
                                     && !ligadas_ij;
-                                let pode_reagir = nl_i == 0
-                                    && nl_j == 0
-                                    && par_i == NENHUMA
-                                    && par_j == NENHUMA;
+                                let pode_reagir =
+                                    nl_i == 0 && nl_j == 0 && par_i == NENHUMA && par_j == NENHUMA;
                                 let mut acum = 0.0;
                                 for &r in q.tab.do_par(ti, ot[j]) {
                                     let reacao = &q.tab.reacoes[r as usize];

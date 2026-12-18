@@ -116,3 +116,13 @@ ol.reacoes li { display: flex; justify-content: space-between; gap: 8px; }
 .cartao-molecula .fechar { padding: 0 8px; line-height: 20px; }
 .cartao-molecula p { margin: 0; font-size: 12px; line-height: 1.4; }
 .dica { right: 280px; }
+
+/* Sequência de RNA no cartão da molécula. */
+.cartao-molecula .sequencia .mono {
+  letter-spacing: 0.08em;
+  word-break: break-all;
+}
+.cartao-molecula .sequencia .atual {
+  background: rgba(255, 255, 255, 0.25);
+  border-radius: 2px;
+}

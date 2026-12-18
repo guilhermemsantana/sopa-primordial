@@ -174,13 +174,25 @@ impl Sim {
         self.seq_frame = self.seq_frame.wrapping_add(1);
         let m = &self.mundo;
         // Ligações covalentes (cada uma uma vez, pela ponta de menor índice).
-        let mut ligacoes = Vec::new();
+        // Numa fita de RNA a ligação vai da conta 5' para a 3': quem guarda a
+        // outra na vaga ANTERIOR é a ponta 3'.
+        use sopa_motor::quimica::ligacoes::{ANTERIOR, NENHUMA};
+        let (mut ligacoes, mut pares) = (Vec::new(), Vec::new());
         if let Some(q) = &m.quimica {
             for (i, l) in q.lig.iter().enumerate().take(m.p.len()) {
                 for &j in l {
-                    if j != sopa_motor::quimica::ligacoes::NENHUMA && j as usize > i {
-                        ligacoes.push([i as u32, j]);
+                    if j != NENHUMA && j as usize > i {
+                        if l[ANTERIOR] == j {
+                            ligacoes.push([j, i as u32]);
+                        } else {
+                            ligacoes.push([i as u32, j]);
+                        }
                     }
+                }
+            }
+            for (i, &j) in q.par.iter().enumerate().take(m.p.len()) {
+                if j != NENHUMA && j as usize > i {
+                    pares.push([i as u32, j]);
                 }
             }
         }
@@ -213,6 +225,7 @@ impl Sim {
                     ENERGIA_BRILHO_MAX
                 },
                 ligacoes: &ligacoes,
+                pares: &pares,
             },
         );
         self.saidas

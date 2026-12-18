@@ -12,6 +12,8 @@ export const TAM_CABECALHO = 32;
 export const FLAG_LIGACOES = 1;
 /** Mundo 3D: o frame traz a profundidade e a coluna z depois do corpo. */
 export const FLAG_3D = 2;
+/** O frame traz os pares de bases depois das ligações. */
+export const FLAG_PARES = 4;
 
 export interface Frame {
   seq: number;
@@ -30,8 +32,10 @@ export interface Frame {
   tipo: Uint8Array;
   /** Energia quantizada 0..255 (brilho). */
   energia: Uint8Array;
-  /** Ligações: pares (a, b) de índices de partículas, achatados. */
+  /** Ligações: pares (a, b) de índices de partículas, achatados. Numa fita de RNA, a vem antes de b (5'→3'). */
   ligacoes: Uint32Array;
+  /** Pares de bases (a, b), achatados. */
+  pares: Uint32Array;
 }
 
 export function decodificarFrame(buf: ArrayBuffer): Frame {
@@ -62,15 +66,19 @@ export function decodificarFrame(buf: ArrayBuffer): Frame {
     z = new Uint16Array(buf.slice(o, o + 2 * n));
     o += 2 * n;
   }
-  let ligacoes = new Uint32Array(0);
-  if (flags & FLAG_LIGACOES) {
+  const lista = (flag: number) => {
+    if (!(flags & flag)) return new Uint32Array(0);
     if (buf.byteLength < o + 4) throw new Error('frame truncado');
     const m = dv.getUint32(o, true);
     o += 4;
     if (buf.byteLength < o + 8 * m) throw new Error('frame truncado');
     // Cópia: o deslocamento pode não ser múltiplo de 4.
-    ligacoes = new Uint32Array(buf.slice(o, o + 8 * m));
-  }
+    const v = new Uint32Array(buf.slice(o, o + 8 * m));
+    o += 8 * m;
+    return v;
+  };
+  const ligacoes = lista(FLAG_LIGACOES);
+  const pares = lista(FLAG_PARES);
   return {
     seq: dv.getUint32(4, true),
     // Ticks cabem com folga em 2^53 (seriam milhões de anos a 30 ticks/s).
@@ -86,5 +94,6 @@ export function decodificarFrame(buf: ArrayBuffer): Frame {
     tipo,
     energia,
     ligacoes,
+    pares,
   };
 }

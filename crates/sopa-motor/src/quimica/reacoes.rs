@@ -296,7 +296,8 @@ impl Tabelas {
             let mut base = vec![SEM_BASE; n];
             for (e, letra) in &pa.bases {
                 let c = letra.chars().next().expect("validado");
-                base[idx(e) as usize] = LETRAS.iter().position(|&l| l == c).expect("validado") as u8;
+                base[idx(e) as usize] =
+                    LETRAS.iter().position(|&l| l == c).expect("validado") as u8;
             }
             let mut estab = [pa.outros; 16];
             for (k, v) in &pa.estabilidade {
@@ -309,7 +310,9 @@ impl Tabelas {
             let maior = estab.iter().copied().fold(f32::MIN, f32::max).max(1e-6);
             let vazio = BTreeMap::new();
             let zonas: BTreeMap<String, f32> = [("atmosfera".to_string(), 0.0)].into();
-            let com_base: Vec<u8> = (0..n as u8).filter(|&t| base[t as usize] != SEM_BASE).collect();
+            let com_base: Vec<u8> = (0..n as u8)
+                .filter(|&t| base[t as usize] != SEM_BASE)
+                .collect();
             for (x, &a) in com_base.iter().enumerate() {
                 for &b in &com_base[x..] {
                     let e = estab[base[a as usize] as usize * 4 + base[b as usize] as usize];

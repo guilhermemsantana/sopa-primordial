@@ -178,7 +178,6 @@ impl Quimica {
         });
     }
 
-
     pub fn config(&self) -> &ConfigQuimica {
         &self.estado.config
     }
@@ -472,7 +471,10 @@ impl Quimica {
         if j == NENHUMA {
             return false;
         }
-        let (a, b) = (t.base[p.tipo[i] as usize], t.base[p.tipo[j as usize] as usize]);
+        let (a, b) = (
+            t.base[p.tipo[i] as usize],
+            t.base[p.tipo[j as usize] as usize],
+        );
         matches!((a, b), (0, 3) | (3, 0) | (1, 2) | (2, 1))
     }
 
@@ -484,7 +486,10 @@ impl Quimica {
         if j == NENHUMA {
             return 0.0;
         }
-        let (a, b) = (t.base[p.tipo[i] as usize], t.base[p.tipo[j as usize] as usize]);
+        let (a, b) = (
+            t.base[p.tipo[i] as usize],
+            t.base[p.tipo[j as usize] as usize],
+        );
         if a == reacoes::SEM_BASE || b == reacoes::SEM_BASE {
             return 0.0;
         }
@@ -639,8 +644,9 @@ impl Quimica {
             if self.amb.zona[c] == ambiente::POCA {
                 temp += t.aquecimento_secagem * self.amb.secura(c);
             }
-            let arrhenius =
-                libm::expf(-t.energia_ativacao / 8.314e-3 * (1.0 / temp - 1.0 / t.temperatura_referencia));
+            let arrhenius = libm::expf(
+                -t.energia_ativacao / 8.314e-3 * (1.0 / temp - 1.0 / t.temperatura_referencia),
+            );
             let prob = t.quebra * libm::expf(-estab) * arrhenius;
             let u = rng::uniforme(rng::par(
                 semente,

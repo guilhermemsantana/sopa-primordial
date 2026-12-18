@@ -8,4 +8,8 @@ cor: [number, number, number], massa: number, carga: number,
 /**
  * Raio físico (unidades do mundo): tamanho da esfera no 3D.
  */
-raio: number, justificativa: string, };
+raio: number, justificativa: string, 
+/**
+ * Letra da base (A, G, C, U) se a espécie é um nucleotídeo que pareia.
+ */
+letra?: string, };

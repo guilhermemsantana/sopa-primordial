@@ -135,7 +135,11 @@ fn molde_guia_copias_complementares() {
     // ~0,84 por ligação ≈ 8% de erro por letra (oscilante G–U conta como erro),
     // na faixa da cópia sem enzima medida em laboratório.
     assert!(fiel > 0.75, "fidelidade {fiel}");
-    assert!(novas.len() >= 5 && certos * 2 >= novas.len(), "{certos}/{}", novas.len());
+    assert!(
+        novas.len() >= 5 && certos * 2 >= novas.len(),
+        "{certos}/{}",
+        novas.len()
+    );
 }
 
 #[test]
@@ -152,9 +156,19 @@ fn duas_rodadas_restauram_o_original() {
     assert!(copia.len() >= 4, "cópia curta demais: {copia}");
     let m2 = rodar(bancada_copia(&copia), 4000);
     let novas = fitas_novas(&m2, &copia);
-    let certos = novas.iter().filter(|s| original.contains(s.as_str())).count();
-    println!("molde {copia}: fitas {} trechos do original {certos}", novas.len());
-    assert!(certos >= 3 && certos * 2 >= novas.len(), "{certos}/{}", novas.len());
+    let certos = novas
+        .iter()
+        .filter(|s| original.contains(s.as_str()))
+        .count();
+    println!(
+        "molde {copia}: fitas {} trechos do original {certos}",
+        novas.len()
+    );
+    assert!(
+        certos >= 3 && certos * 2 >= novas.len(),
+        "{certos}/{}",
+        novas.len()
+    );
 }
 
 #[test]

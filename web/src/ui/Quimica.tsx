@@ -2,6 +2,7 @@
 
 import { useState } from 'preact/hooks';
 import type { InfoQuimica } from '../tipos/InfoQuimica';
+import type { MetricaPareamento } from '../tipos/MetricaPareamento';
 import { intervencao, metricas, serie, type Ponto } from '../estado/estado';
 
 const NOME_GRUPO: Record<string, string> = {
@@ -174,6 +175,8 @@ export function PainelQuimica({ q }: { q: InfoQuimica }) {
         </>
       )}
 
+      {m?.pareamento && <PainelRna p={m.pareamento} contagem={m.contagem} q={q} />}
+
       <h3>Onde estão</h3>
       <table class="zonas">
         <thead>
@@ -259,5 +262,34 @@ export function PainelQuimica({ q }: { q: InfoQuimica }) {
         </ol>
       </details>
     </aside>
+  );
+}
+
+/** Mundo de RNA: as quatro letras, pares de bases e cópias por molde. */
+function PainelRna({ p, contagem, q }: { p: MetricaPareamento; contagem: number[]; q: InfoQuimica }) {
+  const letras = q.especies
+    .map((e, i) => ({ e, n: contagem[i] ?? 0 }))
+    .filter(({ e }) => e.letra)
+    .sort((a, b) => 'AGCU'.indexOf(a.e.letra!) - 'AGCU'.indexOf(b.e.letra!));
+  const fiel = p.ligacoes_molde > 0 ? p.ligacoes_molde_corretas / p.ligacoes_molde : null;
+  return (
+    <>
+      <h3>Mundo de RNA</h3>
+      <p class="nota">
+        Nucleotídeos livres:{' '}
+        {letras.map(({ e, n }, k) => (
+          <span key={e.nome} title={e.rotulo}>
+            {k > 0 && ' · '}
+            <b>{e.letra}</b> {numero.format(n)}
+          </span>
+        ))}
+      </p>
+      <p class="nota">
+        {numero.format(p.pares)} pares de bases agora ({numero.format(p.formados)} formados desde o início).{' '}
+        {p.ligacoes_molde > 0
+          ? `${numero.format(p.ligacoes_molde)} ligações copiadas de um molde, ${Math.round(fiel! * 100)}% com as duas letras certas.`
+          : 'Nenhuma cópia por molde ainda.'}
+      </p>
+    </>
   );
 }

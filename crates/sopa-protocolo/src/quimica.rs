@@ -6,7 +6,7 @@ use sopa_motor::quimica::config::{ModoAmbiente, ZONAS};
 
 use crate::mensagens::{
     InfoComposto, InfoCosta, InfoEspecie, InfoQuimica, InfoRaio, InfoZonas, MetricaLipidios,
-    MetricaPolimero, Metricas,
+    MetricaPareamento, MetricaPolimero, Metricas,
 };
 
 /// Cor-base de cada grupo (RGB). Espécies do mesmo grupo variam o brilho.
@@ -63,6 +63,10 @@ pub fn info(q: &Quimica) -> InfoQuimica {
                 carga: e.carga,
                 raio: e.raio,
                 justificativa: e.justificativa.clone(),
+                letra: cfg
+                    .pareamento
+                    .as_ref()
+                    .and_then(|pa| pa.bases.get(&e.nome).cloned()),
             }
         })
         .collect();
@@ -144,6 +148,17 @@ pub fn metricas(m: &Mundo) -> Option<Metricas> {
             razao_cabeca_cauda: mt.lipidios.razao_cabeca_cauda,
         },
         ligacoes: mt.ligacoes,
+        pareamento: m.quimica.as_ref().and_then(|q| {
+            q.tab.par.as_ref()?;
+            let c = &q.estado.pareamento;
+            Some(MetricaPareamento {
+                pares: q.par.iter().filter(|&&v| v != u32::MAX).count() as u32 / 2,
+                formados: c.formados,
+                soltos: c.soltos,
+                ligacoes_molde: c.ligacoes_molde,
+                ligacoes_molde_corretas: c.ligacoes_molde_corretas,
+            })
+        }),
     })
 }
 

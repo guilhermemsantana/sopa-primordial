@@ -463,7 +463,11 @@ mod testes {
             direto.passo();
         }
         let q = direto.quimica.as_ref().unwrap();
-        assert!(q.par.iter().any(|&v| v != sopa_motor::quimica::ligacoes::NENHUMA));
+        assert!(
+            q.par
+                .iter()
+                .any(|&v| v != sopa_motor::quimica::ligacoes::NENHUMA)
+        );
         let (bytes, _) = codificar(&direto).unwrap();
         let (_, mut restaurado) = decodificar(&bytes).unwrap();
         assert_eq!(restaurado.quimica.as_ref().unwrap().par, q.par);
