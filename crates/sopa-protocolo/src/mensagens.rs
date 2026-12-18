@@ -134,6 +134,10 @@ pub struct InfoEspecie {
     /// Raio físico (unidades do mundo): tamanho da esfera no 3D.
     pub raio: f32,
     pub justificativa: String,
+    /// Letra da base (A, G, C, U) se a espécie é um nucleotídeo que pareia.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub letra: Option<String>,
 }
 
 /// Mapa de zonas (grade de `colunas` x `linhas` x `camadas` células; a
@@ -192,6 +196,29 @@ pub struct Metricas {
     /// Por tipo de ligação: [formadas, quebradas] desde o início.
     #[ts(type = "Array<[number, number]>")]
     pub ligacoes: Vec<[u64; 2]>,
+    /// Pareamento de bases e cópia guiada por molde (mundos com RNA).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pareamento: Option<MetricaPareamento>,
+}
+
+/// Pares de bases e cópias por molde.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MetricaPareamento {
+    /// Pares de bases agora.
+    pub pares: u32,
+    /// Desde o início.
+    #[ts(type = "number")]
+    pub formados: u64,
+    #[ts(type = "number")]
+    pub soltos: u64,
+    /// Ligações feitas com um molde (cópia).
+    #[ts(type = "number")]
+    pub ligacoes_molde: u64,
+    /// Dessas, as que juntaram duas letras em par Watson–Crick com o molde.
+    #[ts(type = "number")]
+    pub ligacoes_molde_corretas: u64,
 }
 
 /// Um raio que caiu (a interface mostra o clarão).

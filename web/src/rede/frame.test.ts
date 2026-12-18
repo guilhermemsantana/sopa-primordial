@@ -68,6 +68,22 @@ describe('decodificarFrame', () => {
     expect(Array.from(f.ligacoes)).toEqual([0, 2]);
   });
 
+  it('lê os pares de bases depois das ligações', () => {
+    const n = 4;
+    const corpo = montar(n);
+    const buf = new ArrayBuffer(corpo.byteLength + 12 + 12);
+    new Uint8Array(buf).set(new Uint8Array(corpo));
+    const dv = new DataView(buf);
+    dv.setUint16(2, 1 | 4, true);
+    let o = corpo.byteLength;
+    [1, 0, 1].forEach((v, k) => dv.setUint32(o + 4 * k, v, true));
+    o += 12;
+    [1, 2, 3].forEach((v, k) => dv.setUint32(o + 4 * k, v, true));
+    const f = decodificarFrame(buf);
+    expect(Array.from(f.ligacoes)).toEqual([0, 1]);
+    expect(Array.from(f.pares)).toEqual([2, 3]);
+  });
+
   it('rejeita frame truncado ou com magia errada', () => {
     expect(() => decodificarFrame(montar(5).slice(0, 40))).toThrow();
     const ruim = montar(1);

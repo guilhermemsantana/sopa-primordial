@@ -15,7 +15,11 @@
 //!   u16[n] z quantizado
 //! ligações (só com a flag FLAG_LIGACOES)
 //!   u32    número de ligações m
-//!   u32[2m] pares (a, b) de índices de partículas no frame
+//!   u32[2m] pares (a, b) de índices de partículas no frame; numa fita de
+//!           RNA, a vai antes de b no sentido 5'→3'
+//! pares de bases (só com a flag FLAG_PARES)
+//!   u32    número de pares k
+//!   u32[2k] pares (a, b) de índices de partículas no frame
 //! ```
 //!
 //! As partículas vão sempre na ordem de id. Quando a época do layout muda
@@ -30,6 +34,8 @@ pub const BYTES_POR_PARTICULA: usize = 6;
 pub const FLAG_LIGACOES: u16 = 1;
 /// O mundo é 3D: o frame traz a coluna z depois do corpo.
 pub const FLAG_3D: u16 = 2;
+/// O frame traz os pares de bases (pontes de hidrogênio) depois das ligações.
+pub const FLAG_PARES: u16 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cabecalho {
@@ -56,6 +62,8 @@ pub struct Colunas<'a> {
     pub energia_max: f32,
     /// Ligações (pares de índices). Vazio = sem a seção de ligações.
     pub ligacoes: &'a [[u32; 2]],
+    /// Pares de bases. Vazio = sem a seção de pares.
+    pub pares: &'a [[u32; 2]],
 }
 
 #[inline(always)]
@@ -76,6 +84,11 @@ pub fn codificar(cab: Cabecalho, c: &Colunas) -> Vec<u8> {
     } else {
         cab.flags | FLAG_LIGACOES
     };
+    if c.pares.is_empty() {
+        flags &= !FLAG_PARES;
+    } else {
+        flags |= FLAG_PARES;
+    }
     let tres_d = !c.z.is_empty();
     if tres_d {
         debug_assert_eq!(c.z.len(), n);
@@ -121,6 +134,13 @@ pub fn codificar(cab: Cabecalho, c: &Colunas) -> Vec<u8> {
             out.extend_from_slice(&l[1].to_le_bytes());
         }
     }
+    if !c.pares.is_empty() {
+        out.extend_from_slice(&(c.pares.len() as u32).to_le_bytes());
+        for l in c.pares {
+            out.extend_from_slice(&l[0].to_le_bytes());
+            out.extend_from_slice(&l[1].to_le_bytes());
+        }
+    }
     out
 }
 
@@ -136,6 +156,7 @@ pub struct FrameDecodificado {
     pub z: Vec<u16>,
     pub profundidade: f32,
     pub ligacoes: Vec<[u32; 2]>,
+    pub pares: Vec<[u32; 2]>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -187,8 +208,10 @@ pub fn decodificar(b: &[u8]) -> Result<FrameDecodificado, ErroFrame> {
         z = (0..n).map(|i| u16_em(o + 2 * i)).collect();
         o += 2 * n;
     }
-    let mut ligacoes = Vec::new();
-    if cabecalho.flags & FLAG_LIGACOES != 0 {
+    let mut lista = |flag: u16| -> Result<Vec<[u32; 2]>, ErroFrame> {
+        if cabecalho.flags & flag == 0 {
+            return Ok(Vec::new());
+        }
         if b.len() < o + 4 {
             return Err(ErroFrame::Curto);
         }
@@ -197,10 +220,14 @@ pub fn decodificar(b: &[u8]) -> Result<FrameDecodificado, ErroFrame> {
         if b.len() < o + 8 * m {
             return Err(ErroFrame::Curto);
         }
-        ligacoes = (0..m)
+        let v = (0..m)
             .map(|k| [u32_em(o + 8 * k), u32_em(o + 8 * k + 4)])
             .collect();
-    }
+        o += 8 * m;
+        Ok(v)
+    };
+    let ligacoes = lista(FLAG_LIGACOES)?;
+    let pares = lista(FLAG_PARES)?;
     Ok(FrameDecodificado {
         cabecalho,
         x,
@@ -210,6 +237,7 @@ pub fn decodificar(b: &[u8]) -> Result<FrameDecodificado, ErroFrame> {
         z,
         profundidade,
         ligacoes,
+        pares,
     })
 }
 
@@ -237,6 +265,7 @@ mod testes {
             energia: &[0.0, 0.5, 2.0],
             energia_max: 1.0,
             ligacoes: &[],
+            pares: &[],
         };
         let bytes = codificar(cab, &c);
         assert_eq!(bytes.len(), TAM_CABECALHO + 3 * BYTES_POR_PARTICULA);
@@ -269,6 +298,7 @@ mod testes {
             energia: &[1.0, 1.0, 1.0],
             energia_max: 1.0,
             ligacoes: &[[0, 1], [1, 2]],
+            pares: &[],
         };
         let bytes = codificar(cab, &c);
         assert_eq!(
@@ -282,7 +312,7 @@ mod testes {
     }
 
     #[test]
-    fn mundo_3d_traz_z_antes_das_ligacoes() {
+    fn mundo_3d_traz_z_antes_das_ligacoes_e_dos_pares() {
         let cab = Cabecalho {
             flags: 0,
             seq: 1,
@@ -301,16 +331,19 @@ mod testes {
             energia: &[1.0, 1.0],
             energia_max: 1.0,
             ligacoes: &[[0, 1]],
+            pares: &[[0, 1]],
         };
         let bytes = codificar(cab, &c);
         assert_eq!(
             bytes.len(),
-            TAM_CABECALHO + 2 * BYTES_POR_PARTICULA + 4 + 4 + 4 + 8
+            TAM_CABECALHO + 2 * BYTES_POR_PARTICULA + 4 + 4 + 4 + 8 + 4 + 8
         );
         let f = decodificar(&bytes).unwrap();
         assert_eq!(f.cabecalho.flags & FLAG_3D, FLAG_3D);
         assert_eq!(f.profundidade, 20.0);
         assert_eq!(f.z, vec![0, 65535]);
         assert_eq!(f.ligacoes, vec![[0, 1]]);
+        assert_eq!(f.cabecalho.flags & FLAG_PARES, FLAG_PARES);
+        assert_eq!(f.pares, vec![[0, 1]]);
     }
 }

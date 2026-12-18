@@ -15,6 +15,7 @@
 //!     6 = campo de energia da química: n u32, f32[n]                          [v2]
 //!     7 = ligações covalentes: n u32, [u32; 2][n] (u32::MAX = vaga livre)     [v3]
 //!     8 = profundidade (mundos 3D): n u32, z f32[n], vz f32[n]                [v4]
+//!     9 = pares de bases: n u32, u32[n] (u32::MAX = sem par)                  [v5]
 //! )
 //! ```
 //!
@@ -23,6 +24,9 @@
 //! Versão 3: acrescenta a seção 7 (ligações). Sem ela, não há ligações.
 //! Versão 4: acrescenta a seção 8 (z e vz) e a dimensão 3 no cabeçalho. Sem a
 //! seção, o mundo é 2D e z = 0.
+//! Versão 5: acrescenta a seção 9 (pares de bases) e as vagas fixas (5', 3')
+//! nas cadeias de RNA. Snapshots anteriores são lidos sem pares, e as cadeias
+//! de RNA ganham sentido pela ordem das vagas (depois de conferir o hash).
 //!
 //! Seções desconhecidas são ignoradas na leitura, então versões futuras podem
 //! acrescentar seções sem quebrar leitores antigos. Migrações entre versões do
@@ -42,6 +46,7 @@ const SECAO_QUIMICA: u16 = 5;
 const SECAO_ENERGIA: u16 = 6;
 const SECAO_LIGACOES: u16 = 7;
 const SECAO_PROFUNDIDADE: u16 = 8;
+const SECAO_PARES: u16 = 9;
 /// Nível de compressão zstd (rápido; snapshots acontecem com a simulação rodando).
 const NIVEL_ZSTD: i32 = 3;
 
@@ -75,7 +80,12 @@ pub fn codificar(m: &Mundo) -> Resultado<(Vec<u8>, [u8; 32])> {
     bruto.extend_from_slice(vm);
     bruto.extend_from_slice(&m.tick.to_le_bytes());
     bruto.extend_from_slice(&hash);
-    let secoes: u16 = if m.quimica.is_some() { 7 } else { 4 } + u16::from(tres_d);
+    let tem_pares = m
+        .quimica
+        .as_ref()
+        .is_some_and(|q| q.par.iter().any(|&v| v != u32::MAX));
+    let secoes: u16 =
+        if m.quimica.is_some() { 7 } else { 4 } + u16::from(tres_d) + u16::from(tem_pares);
     bruto.extend_from_slice(&secoes.to_le_bytes());
 
     secao(&mut bruto, SECAO_CONFIG, &serde_json::to_vec(&m.config)?);
@@ -124,6 +134,14 @@ pub fn codificar(m: &Mundo) -> Resultado<(Vec<u8>, [u8; 32])> {
             l.extend_from_slice(&v[1].to_le_bytes());
         }
         secao(&mut bruto, SECAO_LIGACOES, &l);
+        if tem_pares {
+            let mut pr = Vec::with_capacity(4 + q.par.len() * 4);
+            pr.extend_from_slice(&(q.par.len() as u32).to_le_bytes());
+            q.par
+                .iter()
+                .for_each(|v| pr.extend_from_slice(&v.to_le_bytes()));
+            secao(&mut bruto, SECAO_PARES, &pr);
+        }
     }
 
     let comprimido = zstd::encode_all(&bruto[..], NIVEL_ZSTD)?;
@@ -214,6 +232,7 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
     let num_secoes = l.u16()?;
     let (mut config, mut regras, mut contadores, mut particulas) = (None, None, None, None);
     let (mut quimica, mut energia, mut ligacoes) = (None, None, None);
+    let mut pares: Option<Vec<u32>> = None;
     let mut profundidade: Option<(Vec<f32>, Vec<f32>)> = None;
     for _ in 0..num_secoes {
         let tipo = l.u16()?;
@@ -269,6 +288,11 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
                 let n = s.u32()? as usize;
                 profundidade = Some((s.vec_f32(n)?, s.vec_f32(n)?));
             }
+            SECAO_PARES => {
+                let mut s = Leitor { b: dados, o: 0 };
+                let n = s.u32()? as usize;
+                pares = Some(s.vec_u32(n)?);
+            }
             _ => {} // seção de versão futura: ignorada
         }
     }
@@ -303,16 +327,25 @@ pub fn decodificar(comprimido: &[u8]) -> Resultado<(Cabecalho, Mundo)> {
                 "ligações e partículas com tamanhos diferentes".into(),
             ));
         }
-        m.quimica = Some(Box::new(Quimica::nova(
-            estado,
-            energia.unwrap_or_default(),
-            lig,
-        )));
+        let mut q = Quimica::nova(estado, energia.unwrap_or_default(), lig);
+        if let Some(par) = pares {
+            if par.len() != m.p.len() {
+                return Err(Erro::Snapshot(
+                    "pares e partículas com tamanhos diferentes".into(),
+                ));
+            }
+            q.par = par;
+        }
+        m.quimica = Some(Box::new(q));
     }
     if m.hash() != cab.hash_estado {
         return Err(Erro::Snapshot(
             "hash do estado não confere (arquivo corrompido?)".into(),
         ));
+    }
+    // Cadeias de RNA de formatos anteriores ganham as vagas fixas (5', 3').
+    if let Some(q) = m.quimica.as_deref_mut() {
+        q.normalizar_direcao_com(&m.p.tipo);
     }
     Ok((cab, m))
 }
@@ -375,6 +408,94 @@ mod testes {
         );
         assert_eq!(lig, &direto.quimica.as_ref().unwrap().lig);
         for _ in 0..300 {
+            direto.passo();
+            restaurado.passo();
+        }
+        assert_eq!(direto.hash(), restaurado.hash());
+    }
+
+    /// Mundo uniforme e frio com fitas de RNA e nucleotídeos: forma pares.
+    fn mundo_rna() -> Mundo {
+        use sopa_motor::quimica::config::{Composto, Inicial, ModoAmbiente, Zona};
+        let mut c = sopa_motor::ConfigQuimica::de_toml(include_str!(
+            "../../../config/terra-primitiva-2d.toml"
+        ))
+        .unwrap();
+        c.mundo.largura = 250.0;
+        c.mundo.altura = 250.0;
+        c.ambiente.modo = ModoAmbiente::Uniforme;
+        c.ambiente.zonas.insert(
+            "uniforme".into(),
+            Zona {
+                agua: 1.0,
+                temperatura: 290.0,
+                uv: 0.0,
+                adsorcao: Default::default(),
+            },
+        );
+        c.energia.fixa = Some(100.0);
+        c.injecoes.clear();
+        c.escapes.clear();
+        c.sumidouros.clear();
+        c.compostos.push(Composto {
+            nome: "fita".into(),
+            rotulo: "fita".into(),
+            contas: ["GMP", "CMP", "AMP", "UMP", "GMP", "CMP"]
+                .map(String::from)
+                .to_vec(),
+            justificativa: "teste".into(),
+        });
+        c.inicial = ["fita", "AMP", "GMP", "CMP", "UMP"]
+            .iter()
+            .map(|e| Inicial {
+                especie: (*e).into(),
+                quantidade: if *e == "fita" { 20 } else { 100 },
+                zona: "tudo".into(),
+            })
+            .collect();
+        Mundo::quimico(c).unwrap()
+    }
+
+    #[test]
+    fn pares_de_bases_salvam_e_continuam_iguais() {
+        let mut direto = mundo_rna();
+        for _ in 0..200 {
+            direto.passo();
+        }
+        let q = direto.quimica.as_ref().unwrap();
+        assert!(
+            q.par
+                .iter()
+                .any(|&v| v != sopa_motor::quimica::ligacoes::NENHUMA)
+        );
+        let (bytes, _) = codificar(&direto).unwrap();
+        let (_, mut restaurado) = decodificar(&bytes).unwrap();
+        assert_eq!(restaurado.quimica.as_ref().unwrap().par, q.par);
+        for _ in 0..200 {
+            direto.passo();
+            restaurado.passo();
+        }
+        assert_eq!(direto.hash(), restaurado.hash());
+    }
+
+    #[test]
+    fn snapshot_v4_abre_na_v5() {
+        // Um snapshot v4 é um v5 sem a seção de pares (mundo sem pares).
+        let cfg = sopa_motor::ConfigQuimica::de_toml(include_str!(
+            "../../../config/terra-primitiva-2d.toml"
+        ))
+        .unwrap();
+        let mut direto = Mundo::quimico(cfg).unwrap();
+        for _ in 0..50 {
+            direto.passo();
+        }
+        let (bytes, _) = codificar(&direto).unwrap();
+        let mut bruto = zstd::decode_all(&bytes[..]).unwrap();
+        bruto[8..10].copy_from_slice(&4u16.to_le_bytes());
+        let v4 = zstd::encode_all(&bruto[..], 3).unwrap();
+        let (cab, mut restaurado) = decodificar(&v4).unwrap();
+        assert_eq!(cab.versao_formato, 4);
+        for _ in 0..100 {
             direto.passo();
             restaurado.passo();
         }

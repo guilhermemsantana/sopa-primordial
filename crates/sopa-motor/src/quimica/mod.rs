@@ -69,6 +69,27 @@ pub struct EstadoQuimica {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contagem_ligacoes: Vec<[u64; 2]>,
     pub ultimo_raio: Option<Raio>,
+    /// Contagens do pareamento de bases (etapa 3).
+    #[serde(default, skip_serializing_if = "ContagemPareamento::vazia")]
+    pub pareamento: ContagemPareamento,
+}
+
+/// Quantos pares de bases se formaram e soltaram, e quantas ligações foram
+/// guiadas por um molde (cópia).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ContagemPareamento {
+    pub formados: u64,
+    pub soltos: u64,
+    pub ligacoes_molde: u64,
+    /// Ligações por molde com o par certo (Watson–Crick) dos dois lados.
+    #[serde(default)]
+    pub ligacoes_molde_corretas: u64,
+}
+
+impl ContagemPareamento {
+    fn vazia(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -78,6 +99,8 @@ pub struct Quimica {
     pub energia: Vec<f32>,
     /// Ligações covalentes de cada partícula (mesmo índice de `Particulas`).
     pub lig: Vec<[u32; 2]>,
+    /// Par de bases de cada partícula ([`NENHUMA`] = sem par).
+    pub par: Vec<u32>,
     // Derivados da configuração.
     pub amb: Ambiente,
     pub tab: Tabelas,
@@ -133,6 +156,7 @@ impl Quimica {
             estado,
             energia,
             lig,
+            par: Vec::new(),
             amb,
             tab,
             temp: Vec::new(),
@@ -142,6 +166,18 @@ impl Quimica {
         }
     }
 
+    /// Garante as vagas fixas (5', 3') das cadeias dirigidas (ex.: cadeias de
+    /// snapshots anteriores à etapa 3). Chamada por quem monta `lig`.
+    pub fn normalizar_direcao_com(&mut self, tipo: &[u8]) {
+        if !self.tab.ligs.iter().any(|l| l.dirigida) {
+            return;
+        }
+        let tab = &self.tab;
+        ligacoes::normalizar_dirigidas(&mut self.lig, |a, b| {
+            a < tipo.len() && b < tipo.len() && tab.dirigida(tipo[a], tipo[b])
+        });
+    }
+
     pub fn config(&self) -> &ConfigQuimica {
         &self.estado.config
     }
@@ -149,6 +185,7 @@ impl Quimica {
     /// Prepara o tick: água das poças, energia, catalisadores e probabilidades.
     pub(crate) fn antes(&mut self, p: &Particulas, semente: u64, tick: u64) {
         self.lig.resize(p.len(), [NENHUMA; 2]);
+        self.par.resize(p.len(), NENHUMA);
         self.amb.atualizar(tick);
         let raio = energia::atualizar(
             &mut self.energia,
@@ -178,6 +215,7 @@ impl Quimica {
     ) -> bool {
         let n = p.len();
         self.lig.resize(n, [NENHUMA; 2]);
+        self.par.resize(n, NENHUMA);
         self.usado.clear();
         self.usado.resize(n, false);
         let mut nascimentos: Vec<Nascimento> = Vec::new();
@@ -187,7 +225,8 @@ impl Quimica {
             if ti == MORTO || self.usado[i] {
                 continue;
             }
-            let ligada = ligacoes::quantas(self.lig[i]) > 0;
+            // Presa numa cadeia ou num par de bases: não reage como molécula solta.
+            let ligada = ligacoes::quantas(self.lig[i]) > 0 || self.par[i] != NENHUMA;
             // Escape pelo topo (ex.: H2 perdido para o espaço).
             let (faixa, pe) = self.tab.escape[ti as usize];
             if pe > 0.0
@@ -217,9 +256,14 @@ impl Quimica {
                 let j = j as usize;
                 if self.cand_j[j] == i as u32 && !self.usado[j] && p.tipo[j] != MORTO {
                     let r = self.cand_r[i] as usize;
-                    let feita = if self.tab.reacoes[r].liga.is_some() {
+                    let feita = if self.tab.reacoes[r].pareia {
+                        self.formar_par(i, j)
+                    } else if self.tab.reacoes[r].liga.is_some() {
                         self.formar_ligacao(r, i, j, p)
-                    } else if !ligada && ligacoes::quantas(self.lig[j]) == 0 {
+                    } else if !ligada
+                        && ligacoes::quantas(self.lig[j]) == 0
+                        && self.par[j] == NENHUMA
+                    {
                         self.aplicar(r, i, Some(j), p, &mut nascimentos, semente, tick)
                     } else {
                         false
@@ -259,7 +303,9 @@ impl Quimica {
             }
         }
 
+        self.ligar_por_molde(p, semente, tick);
         self.quebrar_ligacoes(p, semente, tick);
+        self.soltar_pares(p, semente, tick);
 
         let mortos = p.tipo.iter().filter(|&&t| t == MORTO).count();
         self.injetar_fontes(&mut nascimentos, p, semente, tick, mortos);
@@ -288,6 +334,7 @@ impl Quimica {
                 p.energia[cursor] = 1.0;
                 p.idade[cursor] = 0;
                 self.lig[cursor] = [NENHUMA; 2];
+                self.par[cursor] = NENHUMA;
                 cursor += 1;
             } else {
                 p.id.push(id);
@@ -302,10 +349,12 @@ impl Quimica {
                 p.energia.push(1.0);
                 p.idade.push(0);
                 self.lig.push([NENHUMA; 2]);
+                self.par.push(NENHUMA);
                 cursor = p.len();
             }
             if b.liga_anterior && anterior != usize::MAX {
-                ligacoes::ligar(&mut self.lig, anterior, vaga);
+                let dirigida = self.tab.dirigida(p.tipo[anterior], b.tipo);
+                ligacoes::ligar_em(&mut self.lig, anterior, vaga, dirigida);
             }
             anterior = vaga;
         }
@@ -313,7 +362,7 @@ impl Quimica {
         // Compacta quando há muitas vagas.
         let mortos = p.tipo.iter().filter(|&&t| t == MORTO).count();
         if mortos > 256 && mortos * 10 > p.len() {
-            compactar(p, &mut self.lig);
+            compactar(p, &mut self.lig, &mut self.par);
             true
         } else {
             false
@@ -325,6 +374,7 @@ impl Quimica {
         let membros = ligacoes::molecula(&self.lig, i);
         let massa = self.massa_molecula(p, &membros);
         for &k in &membros {
+            self.desfazer_par(k);
             p.tipo[k] = MORTO;
             self.lig[k] = [NENHUMA; 2];
             self.usado[k] = true;
@@ -361,28 +411,258 @@ impl Quimica {
     }
 
     /// Liga `i` e `j` (condensação), se as duas têm vaga e não são da mesma molécula.
+    ///
+    /// Numa ligação dirigida, liga a ponta seguinte (3') livre de uma à ponta
+    /// anterior (5') livre da outra. Pareadas não chegam aqui: ligam pelo molde.
     fn formar_ligacao(&mut self, r: usize, i: usize, j: usize, p: &Particulas) -> bool {
         let (ti, tj) = (p.tipo[i] as usize, p.tipo[j] as usize);
         if ligacoes::quantas(self.lig[i]) >= self.tab.valencia[ti]
             || ligacoes::quantas(self.lig[j]) >= self.tab.valencia[tj]
+            || self.par[i] != NENHUMA
+            || self.par[j] != NENHUMA
             || ligacoes::mesma_molecula(&self.lig, i, j)
         {
             return false;
         }
+        let k = self.tab.reacoes[r].liga.expect("ligação") as usize;
+        let dirigida = self.tab.ligs[k].dirigida;
+        let livre = |a: usize, b: usize| {
+            self.lig[a][ligacoes::SEGUINTE] == NENHUMA && self.lig[b][ligacoes::ANTERIOR] == NENHUMA
+        };
+        let (antes, depois) = if !dirigida || livre(i, j) {
+            (i, j)
+        } else if livre(j, i) {
+            (j, i)
+        } else {
+            return false;
+        };
         let c = self.amb.celula(p.x[i], p.y[i], p.z[i]);
         let reacao = &self.tab.reacoes[r];
-        let (delta, k, massa) = (
-            reacao.delta_energia,
-            reacao.liga.expect("ligação") as usize,
-            reacao.massa_implicita,
-        );
+        let (delta, massa) = (reacao.delta_energia, reacao.massa_implicita);
         if !self.pagar_energia(delta, c) {
             return false;
         }
-        ligacoes::ligar(&mut self.lig, i, j);
+        ligacoes::ligar_em(&mut self.lig, antes, depois, dirigida);
         self.estado.balanco.massa_implicita += massa;
         self.estado.contagem_ligacoes[k][0] += 1;
         true
+    }
+
+    /// Sequência (5'→3') da fita de `i`, com as letras A, G, C e U; outras
+    /// espécies na cadeia aparecem como `?`. Vazia sem pareamento configurado.
+    pub fn sequencia(&self, p: &Particulas, i: usize) -> String {
+        let Some(t) = self.tab.par.as_ref() else {
+            return String::new();
+        };
+        ligacoes::fita(&self.lig, i)
+            .into_iter()
+            .map(|k| match t.base[p.tipo[k] as usize] {
+                b if (b as usize) < 4 => reacoes::LETRAS[b as usize],
+                _ => '?',
+            })
+            .collect()
+    }
+
+    /// Se o par de `i` é Watson–Crick (A–U ou G–C).
+    fn par_correto(&self, i: usize, p: &Particulas) -> bool {
+        let (Some(t), j) = (self.tab.par.as_ref(), self.par[i]) else {
+            return false;
+        };
+        if j == NENHUMA {
+            return false;
+        }
+        let (a, b) = (
+            t.base[p.tipo[i] as usize],
+            t.base[p.tipo[j as usize] as usize],
+        );
+        matches!((a, b), (0, 3) | (3, 0) | (1, 2) | (2, 1))
+    }
+
+    /// Estabilidade do par de `i` dividida pela do melhor par (0 se sem par).
+    fn qualidade_par(&self, i: usize, p: &Particulas) -> f32 {
+        let (Some(t), j) = (self.tab.par.as_ref(), self.par[i]) else {
+            return 0.0;
+        };
+        if j == NENHUMA {
+            return 0.0;
+        }
+        let (a, b) = (
+            t.base[p.tipo[i] as usize],
+            t.base[p.tipo[j as usize] as usize],
+        );
+        if a == reacoes::SEM_BASE || b == reacoes::SEM_BASE {
+            return 0.0;
+        }
+        let maior = t.estab.iter().copied().fold(0.0f32, f32::max);
+        let q = t.estab[a as usize * 4 + b as usize] / maior;
+        q * q
+    }
+
+    /// Forma o par de bases entre `i` e `j` (as duas sem par).
+    fn formar_par(&mut self, i: usize, j: usize) -> bool {
+        if self.par[i] != NENHUMA
+            || self.par[j] != NENHUMA
+            || ligacoes::ligadas(&self.lig, i, j)
+            || (ligacoes::quantas(self.lig[i]) == 0 && ligacoes::quantas(self.lig[j]) == 0)
+        {
+            return false;
+        }
+        self.par[i] = j as u32;
+        self.par[j] = i as u32;
+        self.estado.pareamento.formados += 1;
+        true
+    }
+
+    fn desfazer_par(&mut self, i: usize) {
+        if i < self.par.len() && self.par[i] != NENHUMA {
+            let j = self.par[i] as usize;
+            self.par[i] = NENHUMA;
+            if j < self.par.len() {
+                self.par[j] = NENHUMA;
+            }
+        }
+    }
+
+    /// Cópia por molde: dois nucleotídeos pareados com posições vizinhas de
+    /// uma fita (o molde) se ligam com a chance da ligação dirigida na célula
+    /// vezes o fator de molde. O molde os segura alinhados, então não precisam
+    /// se encostar sozinhos. A fita nova é antiparalela ao molde. Cada ligação
+    /// do molde é sorteada uma vez por tick, em ordem de índice.
+    fn ligar_por_molde(&mut self, p: &Particulas, semente: u64, tick: u64) {
+        if self.tab.par.is_none() {
+            return;
+        }
+        let nc = self.tab.num_celulas;
+        for mi in 0..p.len() {
+            let mj = self.lig[mi][ligacoes::SEGUINTE];
+            if mj == NENHUMA || p.tipo[mi] == MORTO {
+                continue;
+            }
+            let mj = mj as usize;
+            let (i, j) = (self.par[mi], self.par[mj]);
+            if i == NENHUMA || j == NENHUMA {
+                continue;
+            }
+            let (i, j) = (i as usize, j as usize);
+            // Molde 5'-mi-mj-3': a fita nova vai de j (antes) para i (depois).
+            if self.lig[j][ligacoes::SEGUINTE] != NENHUMA
+                || self.lig[i][ligacoes::ANTERIOR] != NENHUMA
+                || ligacoes::mesma_molecula(&self.lig, i, j)
+            {
+                continue;
+            }
+            let (ti, tj) = (p.tipo[i], p.tipo[j]);
+            let Some(&r) = self
+                .tab
+                .do_par(tj, ti)
+                .iter()
+                .find(|&&r| self.tab.reacoes[r as usize].fator_molde > 1.0)
+            else {
+                continue;
+            };
+            let r = r as usize;
+            let c = self.amb.celula(p.x[i], p.y[i], p.z[i]);
+            // Um par malformado deforma a hélice e trava a ligação: a chance
+            // escala com a qualidade dos dois pares (estabilidade relativa ao
+            // melhor par). É a principal fonte de fidelidade da cópia sem enzima.
+            let qualidade = self.qualidade_par(i, p) * self.qualidade_par(j, p);
+            let prob =
+                (self.tab.prob[r * nc + c] * self.tab.reacoes[r].fator_molde * qualidade).min(1.0);
+            let u = rng::uniforme(rng::par(
+                semente,
+                tick,
+                p.id[i],
+                p.id[j],
+                rng::canal::LIGACAO_MOLDE,
+            ));
+            if u >= prob {
+                continue;
+            }
+            let reacao = &self.tab.reacoes[r];
+            let (delta, massa, k) = (
+                reacao.delta_energia,
+                reacao.massa_implicita,
+                reacao.liga.expect("ligação") as usize,
+            );
+            if !self.pagar_energia(delta, c) {
+                continue;
+            }
+            ligacoes::ligar_dirigida(&mut self.lig, j, i);
+            self.estado.balanco.massa_implicita += massa;
+            self.estado.contagem_ligacoes[k][0] += 1;
+            let correta = self.par_correto(i, p) && self.par_correto(j, p);
+            let cp = &mut self.estado.pareamento;
+            cp.ligacoes_molde += 1;
+            cp.ligacoes_molde_corretas += correta as u64;
+        }
+    }
+
+    /// Pares de bases soltam com o calor. A estabilidade soma a do par, a dos
+    /// vizinhos empilhados (pares seguidos na mesma dupla) e a dos íons que
+    /// estabilizam a dupla; a chance cai com exp(−estabilidade).
+    fn soltar_pares(&mut self, p: &Particulas, semente: u64, tick: u64) {
+        let Some(t) = self.tab.par.as_ref() else {
+            return;
+        };
+        let nc = self.tab.num_celulas;
+        let mut soltar = Vec::new();
+        for i in 0..p.len() {
+            let j = self.par[i];
+            if j == NENHUMA || (j as usize) < i || p.tipo[i] == MORTO {
+                continue;
+            }
+            let j = j as usize;
+            let (bi, bj) = (t.base[p.tipo[i] as usize], t.base[p.tipo[j] as usize]);
+            if bi == reacoes::SEM_BASE || bj == reacoes::SEM_BASE {
+                soltar.push(i);
+                continue;
+            }
+            let mut estab = t.estab[bi as usize * 4 + bj as usize];
+            // Empilhamento: vizinho de i pareado com vizinho de j. Só pares
+            // canônicos (Watson–Crick ou oscilante) empilham: um mau
+            // pareamento deforma a hélice e não ganha nem dá estabilidade.
+            if estab >= 1.0 {
+                for &vi in &self.lig[i] {
+                    if vi != NENHUMA {
+                        let pv = self.par[vi as usize];
+                        if pv != NENHUMA
+                            && ligacoes::ligadas(&self.lig, pv as usize, j)
+                            && t.canonico(p.tipo[vi as usize], p.tipo[pv as usize])
+                        {
+                            estab += t.empilhamento;
+                        }
+                    }
+                }
+            }
+            let c = self.amb.celula(p.x[i], p.y[i], p.z[i]);
+            for &(cat, v) in &t.estabilizadores {
+                if self.tab.contagem_cat[cat * nc + c] > 0 {
+                    estab += v;
+                }
+            }
+            let mut temp = self.amb.temperatura[c];
+            if self.amb.zona[c] == ambiente::POCA {
+                temp += t.aquecimento_secagem * self.amb.secura(c);
+            }
+            let arrhenius = libm::expf(
+                -t.energia_ativacao / 8.314e-3 * (1.0 / temp - 1.0 / t.temperatura_referencia),
+            );
+            let prob = t.quebra * libm::expf(-estab) * arrhenius;
+            let u = rng::uniforme(rng::par(
+                semente,
+                tick,
+                p.id[i],
+                p.id[j],
+                rng::canal::PAREAMENTO,
+            ));
+            if u < prob {
+                soltar.push(i);
+            }
+        }
+        for i in soltar {
+            self.desfazer_par(i);
+            self.estado.pareamento.soltos += 1;
+        }
     }
 
     /// Hidrólise (e fotólise) de ligações. Cada ligação é sorteada uma vez,
@@ -416,7 +696,11 @@ impl Quimica {
                     rng::canal::QUEBRA,
                 ));
                 if u < prob && self.pagar_energia(self.tab.reacoes[r].delta_energia, c) {
-                    ligacoes::desligar(&mut self.lig, i, j);
+                    if self.tab.ligs[k].dirigida {
+                        ligacoes::desligar_dirigida(&mut self.lig, i, j);
+                    } else {
+                        ligacoes::desligar(&mut self.lig, i, j);
+                    }
                     self.estado.balanco.massa_implicita -= self.tab.ligs[k].massa;
                     self.estado.contagem_ligacoes[k][1] += 1;
                 }
@@ -608,6 +892,7 @@ impl Quimica {
             self.estado.config.mundo.profundidade,
         );
         self.lig.resize(p.len(), [NENHUMA; 2]);
+        self.par.resize(p.len(), NENHUMA);
         let massa = self.massa_molde(molde);
         for q in 0..quantidade {
             let bits = rng::contador(semente, tick, q, rng::canal::POSICAO ^ 0x1717);
@@ -653,9 +938,11 @@ impl Quimica {
                 p.energia.push(1.0);
                 p.idade.push(0);
                 self.lig.push([NENHUMA; 2]);
+                self.par.push(NENHUMA);
                 if k > 0 {
                     let n = p.len();
-                    ligacoes::ligar(&mut self.lig, n - 2, n - 1);
+                    let dirigida = self.tab.dirigida(molde[k - 1], t);
+                    ligacoes::ligar_em(&mut self.lig, n - 2, n - 1, dirigida);
                 }
             }
             self.estado.balanco.massa_injetada += massa;
@@ -687,7 +974,7 @@ impl Quimica {
 }
 
 /// Remove as partículas mortas mantendo a ordem das vivas (e reaponta as ligações).
-pub fn compactar(p: &mut Particulas, lig: &mut Vec<[u32; 2]>) {
+pub fn compactar(p: &mut Particulas, lig: &mut Vec<[u32; 2]>, par: &mut Vec<u32>) {
     let manter: Vec<bool> = p.tipo.iter().map(|&t| t != MORTO).collect();
     let mut novo = vec![NENHUMA; manter.len()];
     let mut k = 0u32;
@@ -699,6 +986,18 @@ pub fn compactar(p: &mut Particulas, lig: &mut Vec<[u32; 2]>) {
     }
     lig.resize(manter.len(), [NENHUMA; 2]);
     ligacoes::reindexar(lig, &manter, &novo);
+    par.resize(manter.len(), NENHUMA);
+    let mut k = 0;
+    par.retain(|_| {
+        let m = manter[k];
+        k += 1;
+        m
+    });
+    for v in par.iter_mut() {
+        if *v != NENHUMA {
+            *v = novo[*v as usize];
+        }
+    }
     macro_rules! filtrar {
         ($($c:ident),*) => {$(
             let mut k = 0;

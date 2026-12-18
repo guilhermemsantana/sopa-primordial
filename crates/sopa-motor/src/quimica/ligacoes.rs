@@ -9,6 +9,11 @@
 //! - a ligação é simétrica: se `a` aponta para `b`, `b` aponta para `a`;
 //! - partícula morta não tem ligações;
 //! - não há ciclos (a formação recusa ligar as duas pontas da mesma cadeia).
+//!
+//! Ligações dirigidas (a fosfodiéster do RNA) usam vagas fixas: a vaga 0
+//! aponta para o vizinho anterior (5') e a vaga 1 para o seguinte (3'). Numa
+//! cadeia dirigida, `lig[a][1] == b` se e só se `lig[b][0] == a`. As outras
+//! ligações preenchem a primeira vaga livre.
 
 /// Vaga de ligação livre.
 pub const NENHUMA: u32 = u32::MAX;
@@ -47,6 +52,92 @@ pub fn desligar(lig: &mut [[u32; 2]], a: usize, b: usize) {
         }
         v[1] = NENHUMA;
         debug_assert!(v[0] != y as u32);
+    }
+}
+
+/// Vaga do vizinho anterior (5') numa cadeia dirigida.
+pub const ANTERIOR: usize = 0;
+/// Vaga do vizinho seguinte (3') numa cadeia dirigida.
+pub const SEGUINTE: usize = 1;
+
+/// Liga `a` (antes) a `b` (depois) numa cadeia dirigida: `a` ganha `b` como
+/// seguinte e `b` ganha `a` como anterior. As duas vagas precisam estar livres.
+pub fn ligar_dirigida(lig: &mut [[u32; 2]], a: usize, b: usize) {
+    debug_assert_eq!(lig[a][SEGUINTE], NENHUMA);
+    debug_assert_eq!(lig[b][ANTERIOR], NENHUMA);
+    lig[a][SEGUINTE] = b as u32;
+    lig[b][ANTERIOR] = a as u32;
+}
+
+/// Liga `a` a `b`; se dirigida, `a` vem antes.
+pub fn ligar_em(lig: &mut [[u32; 2]], a: usize, b: usize, dirigida: bool) {
+    if dirigida {
+        ligar_dirigida(lig, a, b);
+    } else {
+        ligar(lig, a, b);
+    }
+}
+
+/// Desfaz uma ligação dirigida sem mexer nas outras vagas.
+pub fn desligar_dirigida(lig: &mut [[u32; 2]], a: usize, b: usize) {
+    for (x, y) in [(a, b), (b, a)] {
+        for v in lig[x].iter_mut() {
+            if *v == y as u32 {
+                *v = NENHUMA;
+            }
+        }
+    }
+}
+
+/// Fita dirigida de `i`, da ponta anterior (5') à seguinte (3').
+pub fn fita(lig: &[[u32; 2]], i: usize) -> Vec<usize> {
+    let mut ponta = i;
+    let mut passos = 0;
+    while lig[ponta][ANTERIOR] != NENHUMA && passos < lig.len() {
+        ponta = lig[ponta][ANTERIOR] as usize;
+        passos += 1;
+    }
+    let mut out = vec![ponta];
+    let mut atual = ponta;
+    while lig[atual][SEGUINTE] != NENHUMA && out.len() <= lig.len() {
+        atual = lig[atual][SEGUINTE] as usize;
+        out.push(atual);
+    }
+    out
+}
+
+/// Garante as vagas fixas nas cadeias dirigidas (ex.: cadeias gravadas antes
+/// da etapa 3, ligadas na primeira vaga livre). Uma cadeia já coerente, num
+/// sentido ou no outro, fica como está; uma incoerente passa a ir da ponta de
+/// menor índice para a outra. `dirigida(a, b)` diz se a ligação entre as
+/// partículas `a` e `b` é dirigida.
+pub fn normalizar_dirigidas(lig: &mut [[u32; 2]], dirigida: impl Fn(usize, usize) -> bool) {
+    let mut visto = vec![false; lig.len()];
+    for i in 0..lig.len() {
+        if visto[i] || quantas(lig[i]) == 0 {
+            continue;
+        }
+        let cadeia = molecula(lig, i);
+        for &k in &cadeia {
+            visto[k] = true;
+        }
+        if !dirigida(cadeia[0], cadeia[1]) {
+            continue;
+        }
+        let coerente = |c: &[usize]| {
+            c.windows(2)
+                .all(|w| lig[w[0]][SEGUINTE] == w[1] as u32 && lig[w[1]][ANTERIOR] == w[0] as u32)
+                && lig[c[0]][ANTERIOR] == NENHUMA
+                && lig[c[c.len() - 1]][SEGUINTE] == NENHUMA
+        };
+        let ao_contrario: Vec<usize> = cadeia.iter().rev().copied().collect();
+        if coerente(&cadeia) || coerente(&ao_contrario) {
+            continue;
+        }
+        for (k, &m) in cadeia.iter().enumerate() {
+            lig[m][ANTERIOR] = if k > 0 { cadeia[k - 1] as u32 } else { NENHUMA };
+            lig[m][SEGUINTE] = cadeia.get(k + 1).map_or(NENHUMA, |&x| x as u32);
+        }
     }
 }
 
@@ -137,5 +228,34 @@ mod testes {
         assert_eq!(molecula(&lig, 3), vec![2, 3]);
         assert_eq!(quantas(lig[1]), 1);
         assert_eq!(quantas(lig[2]), 1);
+    }
+
+    #[test]
+    fn fita_dirigida_vai_de_5_para_3() {
+        let mut lig = vec![[NENHUMA; 2]; 4];
+        // 2 → 0 → 3 → 1
+        ligar_dirigida(&mut lig, 0, 3);
+        ligar_dirigida(&mut lig, 2, 0);
+        ligar_dirigida(&mut lig, 3, 1);
+        assert_eq!(fita(&lig, 3), vec![2, 0, 3, 1]);
+        assert_eq!(lig[2][ANTERIOR], NENHUMA);
+        desligar_dirigida(&mut lig, 0, 3);
+        assert_eq!(fita(&lig, 0), vec![2, 0]);
+        assert_eq!(fita(&lig, 1), vec![3, 1]);
+        assert_eq!(lig[0], [2, NENHUMA]);
+    }
+
+    #[test]
+    fn normalizar_conserta_cadeia_antiga_e_preserva_coerente() {
+        let mut lig = vec![[NENHUMA; 2]; 6];
+        // Antiga: 0-1-2 ligada na primeira vaga livre.
+        ligar(&mut lig, 0, 1);
+        ligar(&mut lig, 1, 2);
+        // Coerente ao contrário: 5 → 4 → 3.
+        ligar_dirigida(&mut lig, 5, 4);
+        ligar_dirigida(&mut lig, 4, 3);
+        normalizar_dirigidas(&mut lig, |_, _| true);
+        assert_eq!(fita(&lig, 1), vec![0, 1, 2]);
+        assert_eq!(fita(&lig, 3), vec![5, 4, 3]);
     }
 }

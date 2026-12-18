@@ -51,6 +51,51 @@ pub struct ConfigQuimica {
     pub sumidouros: Vec<Sumidouro>,
     #[serde(default, rename = "inicial")]
     pub inicial: Vec<Inicial>,
+    /// Pareamento de bases entre nucleotídeos e cópia por molde (etapa 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pareamento: Option<CfgPareamento>,
+}
+
+fn falso(v: &bool) -> bool {
+    !*v
+}
+
+/// Pareamento de bases (A–U, G–C, G–U) entre nucleotídeos.
+///
+/// Um par é uma ligação fraca, separada das duas covalentes: cada nucleotídeo
+/// tem uma vaga de pareamento. Pares se formam no contato, soltam com o calor
+/// e seguram monômeros alinhados a um molde, onde a ligação dirigida fica
+/// muito mais provável (cópia por molde).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CfgPareamento {
+    /// Letra de cada espécie que pareia (ex.: `{ AMP = "A", UMP = "U" }`).
+    pub bases: BTreeMap<String, String>,
+    /// Estabilidade de cada par de letras (`"GC"`, `"AU"`, `"GU"`; a ordem
+    /// das letras não importa). Pares ausentes valem `outros`.
+    pub estabilidade: BTreeMap<String, f32>,
+    pub outros: f32,
+    /// Chance de formar o par por tick de contato, para o par mais estável;
+    /// os outros pares escalam com a estabilidade relativa.
+    pub probabilidade: f32,
+    /// Chance base de soltar por tick, multiplicada por exp(−estabilidade)
+    /// e por Arrhenius na temperatura local.
+    pub quebra: f32,
+    pub energia_ativacao: f32,
+    /// Estabilidade extra por vizinho do molde também pareado (empilhamento).
+    pub empilhamento: f32,
+    /// Estabilidade extra quando estas espécies estão na célula (ex.: Mg²⁺).
+    #[serde(default)]
+    pub estabilizadores: BTreeMap<String, f32>,
+    /// Constante da mola do par.
+    pub mola: f32,
+    /// Kelvin a mais nas poças quando secas (o sol aquece a poça rasa).
+    #[serde(default)]
+    pub aquecimento_secagem: f32,
+    /// Multiplica a chance da ligação dirigida entre dois monômeros pareados
+    /// em posições vizinhas de um molde.
+    pub fator_molde: f32,
+    pub justificativa: String,
 }
 
 fn zero_f32(v: &f32) -> bool {
@@ -323,6 +368,10 @@ pub struct CfgLigacao {
     pub subprodutos: BTreeMap<String, f32>,
     /// Constante da mola que mantém as duas partículas encostadas.
     pub mola: f32,
+    /// Ligação com sentido (5'→3' no RNA): liga a ponta "seguinte" livre de
+    /// uma partícula à ponta "anterior" livre da outra.
+    #[serde(default, skip_serializing_if = "falso")]
+    pub dirigida: bool,
     /// Sem `formacao`, a ligação só existe em compostos que já nascem prontos.
     #[serde(default)]
     pub formacao: Option<CfgTaxa>,
@@ -504,6 +553,56 @@ impl ConfigQuimica {
         Ok(())
     }
 
+    fn validar_pareamento(&self, pa: &CfgPareamento) -> Result<(), ErroConfig> {
+        let erro = |msg: String| ErroConfig::Outro(format!("pareamento: {msg}"));
+        if pa.bases.is_empty() {
+            return Err(erro("sem bases".into()));
+        }
+        let mut tipo_lig = None;
+        for (e, letra) in &pa.bases {
+            let i = self.especie(e, "pareamento")?;
+            if !matches!(letra.as_str(), "A" | "G" | "C" | "U") {
+                return Err(erro(format!("{e}: letra {letra} (use A, G, C ou U)")));
+            }
+            if self.especies[i as usize].valencia == 0 {
+                return Err(erro(format!("{e} precisa de valência para formar cadeias")));
+            }
+            let k = self.ligacao_entre(e, e);
+            if k.is_none() || (tipo_lig.is_some() && tipo_lig != k) {
+                return Err(erro(format!(
+                    "{e}: todas as bases precisam do mesmo tipo de ligação"
+                )));
+            }
+            tipo_lig = k;
+        }
+        if !self.ligacoes[tipo_lig.expect("ao menos uma base")].dirigida {
+            return Err(erro("a ligação das bases precisa ser dirigida".into()));
+        }
+        for (par, &v) in &pa.estabilidade {
+            let ok = par.len() == 2 && par.chars().all(|c| "AGCU".contains(c));
+            if !ok || !(0.0..=20.0).contains(&v) {
+                return Err(erro(format!("estabilidade {par}: par de letras, 0..20")));
+            }
+        }
+        for e in pa.estabilizadores.keys() {
+            self.especie(e, "pareamento")?;
+        }
+        let faixa = |v: f32, a: f32, b: f32| v.is_finite() && (a..=b).contains(&v);
+        if !(faixa(pa.outros, 0.0, 20.0)
+            && faixa(pa.probabilidade, 0.0, 1.0)
+            && faixa(pa.quebra, 0.0, 1.0)
+            && faixa(pa.energia_ativacao, 0.0, 300.0)
+            && faixa(pa.empilhamento, 0.0, 10.0)
+            && pa.estabilizadores.values().all(|&v| faixa(v, 0.0, 10.0))
+            && faixa(pa.mola, 0.0, 200.0)
+            && faixa(pa.aquecimento_secagem, 0.0, 100.0)
+            && faixa(pa.fator_molde, 1.0, 1e4))
+        {
+            return Err(erro("valor fora da faixa".into()));
+        }
+        Ok(())
+    }
+
     fn validar_ligacoes(&self) -> Result<(), ErroConfig> {
         for l in &self.ligacoes {
             let erro = |msg: &str| ErroConfig::Reacao(l.nome.clone(), msg.into());
@@ -607,6 +706,9 @@ impl ConfigQuimica {
             return Err(ErroConfig::Outro(
                 "ambiente.fontes_z: só em 3D, um valor por fonte de fontes_x".into(),
             ));
+        }
+        if let Some(pa) = &self.pareamento {
+            self.validar_pareamento(pa)?;
         }
         if !(0.01..=100.0).contains(&self.fisica.encontros) {
             return Err(ErroConfig::Outro("fisica.encontros: 0,01..100".into()));

@@ -386,6 +386,14 @@ export interface Selecao {
   z: number;
   /** Contas na mesma molécula (1 = solta). */
   tamanho: number;
+  /**
+   * Fita que contém a conta, da ponta 5' à 3' (segue as ligações com
+   * sentido): tipo de cada conta e o tipo da conta pareada com ela (-1 = sem par).
+   * Vazio se a conta está solta.
+   */
+  fita: { tipo: number; par: number }[];
+  /** Posição da conta selecionada em `fita`. */
+  posicao: number;
 }
 
 export class Renderizador {
@@ -829,7 +837,40 @@ export class Renderizador {
       y: this.mundo.h - p[1],
       z: this.mundo.d > 0 ? p[2] : 0,
       tamanho: this.tamanhoMolecula(this.sel, f),
+      ...this.fita(this.sel, f),
     });
+  }
+
+  /** Fita linear que contém `i`, de 5' a 3', com o parceiro de cada conta. */
+  private fita(i: number, f: Frame): { fita: { tipo: number; par: number }[]; posicao: number } {
+    const l = f.ligacoes;
+    const seguinte = new Map<number, number>();
+    const anterior = new Map<number, number>();
+    for (let k = 0; k < l.length; k += 2) {
+      seguinte.set(l[k], l[k + 1]);
+      anterior.set(l[k + 1], l[k]);
+    }
+    if (!seguinte.has(i) && !anterior.has(i)) return { fita: [], posicao: 0 };
+    const par = new Map<number, number>();
+    for (let k = 0; k < f.pares.length; k += 2) {
+      par.set(f.pares[k], f.pares[k + 1]);
+      par.set(f.pares[k + 1], f.pares[k]);
+    }
+    // Volta até a ponta 5' (com limite, para não girar em anéis).
+    let ini = i;
+    for (let passos = 0; anterior.has(ini) && passos < 4096; passos++) {
+      ini = anterior.get(ini)!;
+      if (ini === i) break;
+    }
+    const fita: { tipo: number; par: number }[] = [];
+    let posicao = 0;
+    for (let k: number | undefined = ini; k !== undefined && fita.length < 4096; k = seguinte.get(k)) {
+      if (k === i) posicao = fita.length;
+      const p = par.get(k);
+      fita.push({ tipo: f.tipo[k], par: p === undefined ? -1 : f.tipo[p] });
+      if (seguinte.get(k) === ini) break;
+    }
+    return { fita, posicao };
   }
 
   /** Quantas contas tem a molécula de `i` (seguindo as ligações). */
@@ -983,9 +1024,25 @@ export class Renderizador {
   /** Ligações: as pontas são interpoladas na CPU (são poucas) e viram instâncias. */
   private desenharLigacoes(alfa: number, pxParaMundo: number, dpr: number, comuns: (u: Uniforms) => void) {
     const f = this.frameAtual;
-    if (!f || !f.ligacoes.length) return;
+    if (!f) return;
+    this.desenharSegmentos(f.ligacoes, null, 0.32, alfa, pxParaMundo, dpr, comuns);
+    // Pares de bases (pontes de hidrogênio): finos e claros, entre as fitas.
+    this.desenharSegmentos(f.pares, [0.85, 0.95, 1.0], 0.14, alfa, pxParaMundo, dpr, comuns);
+  }
+
+  /** Segmentos entre partículas, na cor média das pontas ou numa cor fixa. */
+  private desenharSegmentos(
+    l: Uint32Array,
+    cor: [number, number, number] | null,
+    largura: number,
+    alfa: number,
+    pxParaMundo: number,
+    dpr: number,
+    comuns: (u: Uniforms) => void,
+  ) {
+    const f = this.frameAtual;
+    if (!f || !l.length) return;
     const gl = this.gl;
-    const l = f.ligacoes;
     const m = l.length / 2;
     const dados = new Float32Array(m * 9);
     let k = 0;
@@ -1001,9 +1058,13 @@ export class Renderizador {
       const tb = f.tipo[b] * 3;
       dados.set(pa, k);
       dados.set(pb, k + 3);
-      dados[k + 6] = (this.corTipo[ta] + this.corTipo[tb]) / 2;
-      dados[k + 7] = (this.corTipo[ta + 1] + this.corTipo[tb + 1]) / 2;
-      dados[k + 8] = (this.corTipo[ta + 2] + this.corTipo[tb + 2]) / 2;
+      if (cor) {
+        dados.set(cor, k + 6);
+      } else {
+        dados[k + 6] = (this.corTipo[ta] + this.corTipo[tb]) / 2;
+        dados[k + 7] = (this.corTipo[ta + 1] + this.corTipo[tb + 1]) / 2;
+        dados[k + 8] = (this.corTipo[ta + 2] + this.corTipo[tb + 2]) / 2;
+      }
       k += 9;
     }
     gl.useProgram(this.progL);
@@ -1016,7 +1077,7 @@ export class Renderizador {
       gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 36, loc * 12);
       gl.vertexAttribDivisor(loc, 1);
     }
-    gl.uniform1f(this.uL.u_largura, 0.32 * this.escalaEsferas());
+    gl.uniform1f(this.uL.u_largura, largura * this.escalaEsferas());
     gl.uniform1f(this.uL.u_minPx, 0.6 * dpr);
     gl.uniform1f(this.uL.u_pxParaMundo, pxParaMundo);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, k / 9);

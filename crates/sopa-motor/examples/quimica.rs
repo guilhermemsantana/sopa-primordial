@@ -102,6 +102,34 @@ fn main() {
                     .collect();
                 println!("  energia média por célula: {}", s.join(", "));
             }
+            {
+                // Mundo de RNA: pares de bases por zona e cópias por molde.
+                let q = m.quimica.as_ref().unwrap();
+                if q.tab.par.is_some() {
+                    let mut por_zona = vec![0u32; ZONAS.len()];
+                    for (i, &j) in q.par.iter().enumerate() {
+                        if j != sopa_motor::quimica::ligacoes::NENHUMA && (j as usize) > i {
+                            let c = q.amb.celula(m.p.x[i], m.p.y[i], m.p.z[i]);
+                            por_zona[q.amb.zona[c] as usize] += 1;
+                        }
+                    }
+                    let cp = &q.estado.pareamento;
+                    let pz: Vec<String> = por_zona
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, v)| **v > 0)
+                        .map(|(z, v)| format!("{} {v}", ZONAS[z]))
+                        .collect();
+                    println!(
+                        "  RNA: pares agora [{}] | formados {} soltos {} | cópias por molde {} ({} certas)",
+                        pz.join(", "),
+                        cp.formados,
+                        cp.soltos,
+                        cp.ligacoes_molde,
+                        cp.ligacoes_molde_corretas
+                    );
+                }
+            }
             for (z, linha) in mt.por_zona.iter().enumerate() {
                 if linha.iter().all(|&v| v == 0) {
                     continue;

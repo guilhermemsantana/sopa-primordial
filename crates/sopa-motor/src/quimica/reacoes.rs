@@ -24,6 +24,11 @@ pub struct Reacao {
     /// Forma (ou quebra, se `quebra`) uma ligação deste tipo, sem trocar espécies.
     pub liga: Option<u8>,
     pub quebra: bool,
+    /// Forma um par de bases (vaga de pareamento), sem trocar espécies.
+    pub pareia: bool,
+    /// Multiplica a probabilidade quando os dois monômeros estão pareados em
+    /// posições vizinhas de um molde (só na ligação dirigida; 1 nas outras).
+    pub fator_molde: f32,
     catalisadores: Vec<(usize, f32)>,
     expoente_agua: f32,
     /// Parte da probabilidade que não muda com o tempo, por célula.
@@ -68,10 +73,44 @@ pub struct Tabelas {
     pub mobilidade: Vec<f32>,
     /// Sumidouros: (zona, probabilidade) por espécie.
     pub sumidouro: Vec<Vec<(u8, f32)>>,
+    /// Pareamento de bases (None sem a seção `[pareamento]`).
+    pub par: Option<TabelaPareamento>,
+}
+
+/// Base de cada espécie no pareamento.
+pub const SEM_BASE: u8 = u8::MAX;
+pub const LETRAS: [char; 4] = ['A', 'G', 'C', 'U'];
+
+/// Parâmetros do pareamento já indexados.
+#[derive(Clone, Debug)]
+pub struct TabelaPareamento {
+    /// Base (0 = A, 1 = G, 2 = C, 3 = U) por espécie; [`SEM_BASE`] se não pareia.
+    pub base: Vec<u8>,
+    /// Estabilidade do par de bases `estab[a * 4 + b]`.
+    pub estab: [f32; 16],
+    pub quebra: f32,
+    pub energia_ativacao: f32,
+    pub empilhamento: f32,
+    /// (índice em `catalisadoras`, estabilidade extra).
+    pub estabilizadores: Vec<(usize, f32)>,
+    pub mola: f32,
+    pub aquecimento_secagem: f32,
+    pub temperatura_referencia: f32,
+}
+
+impl TabelaPareamento {
+    /// Par canônico entre duas espécies: Watson–Crick ou oscilante (G–U),
+    /// isto é, estabilidade própria de pelo menos 1.
+    pub fn canonico(&self, a: u8, b: u8) -> bool {
+        let (x, y) = (self.base[a as usize], self.base[b as usize]);
+        x != SEM_BASE && y != SEM_BASE && self.estab[x as usize * 4 + y as usize] >= 1.0
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct TipoLigacao {
+    /// Com sentido (5'→3'): vagas fixas, ver [`super::ligacoes`].
+    pub dirigida: bool,
     pub mola: f32,
     /// Massa (Da) liberada ao formar e consumida ao quebrar.
     pub massa: f64,
@@ -143,6 +182,14 @@ impl Tabelas {
                 }
             }
         }
+        if let Some(pa) = &cfg.pareamento {
+            for c in pa.estabilizadores.keys() {
+                let i = idx(c);
+                if !catalisadoras.contains(&i) {
+                    catalisadoras.push(i);
+                }
+            }
+        }
         catalisadoras.sort_unstable();
         let mut indice_cat = vec![u8::MAX; n];
         for (k, &c) in catalisadoras.iter().enumerate() {
@@ -181,6 +228,8 @@ impl Tabelas {
                 delta_energia: t.delta_energia,
                 liga: None,
                 quebra: false,
+                pareia: false,
+                fator_molde: 1.0,
                 catalisadores: t
                     .catalisadores
                     .iter()
@@ -222,6 +271,11 @@ impl Tabelas {
                     if let Some(f) = &l.formacao {
                         let mut r = compilar(Taxa::from(f), a, Some(b), vec![a, b], massa);
                         r.liga = Some(k as u8);
+                        if l.dirigida
+                            && let Some(pa) = &cfg.pareamento
+                        {
+                            r.fator_molde = pa.fator_molde;
+                        }
                         reacoes.push(r);
                     }
                 }
@@ -230,12 +284,68 @@ impl Tabelas {
             r.liga = Some(k as u8);
             r.quebra = true;
             ligs.push(TipoLigacao {
+                dirigida: l.dirigida,
                 mola: l.mola,
                 massa,
                 r_quebra: reacoes.len() as u16,
             });
             reacoes.push(r);
         }
+        // Pareamento: uma reação de formação de par por par de espécies com base.
+        let par = cfg.pareamento.as_ref().map(|pa| {
+            let mut base = vec![SEM_BASE; n];
+            for (e, letra) in &pa.bases {
+                let c = letra.chars().next().expect("validado");
+                base[idx(e) as usize] =
+                    LETRAS.iter().position(|&l| l == c).expect("validado") as u8;
+            }
+            let mut estab = [pa.outros; 16];
+            for (k, v) in &pa.estabilidade {
+                let cs: Vec<char> = k.chars().collect();
+                let a = LETRAS.iter().position(|&l| l == cs[0]).expect("validado");
+                let b = LETRAS.iter().position(|&l| l == cs[1]).expect("validado");
+                estab[a * 4 + b] = *v;
+                estab[b * 4 + a] = *v;
+            }
+            let maior = estab.iter().copied().fold(f32::MIN, f32::max).max(1e-6);
+            let vazio = BTreeMap::new();
+            let zonas: BTreeMap<String, f32> = [("atmosfera".to_string(), 0.0)].into();
+            let com_base: Vec<u8> = (0..n as u8)
+                .filter(|&t| base[t as usize] != SEM_BASE)
+                .collect();
+            for (x, &a) in com_base.iter().enumerate() {
+                for &b in &com_base[x..] {
+                    let e = estab[base[a as usize] as usize * 4 + base[b as usize] as usize];
+                    let t = Taxa {
+                        probabilidade: pa.probabilidade * e / maior,
+                        energia_ativacao: 0.0,
+                        delta_energia: 0.0,
+                        catalisadores: &vazio,
+                        zonas: &zonas,
+                        uv: false,
+                        expoente_agua: 0.0,
+                    };
+                    let mut r = compilar(t, a, Some(b), vec![a, b], 0.0);
+                    r.pareia = true;
+                    reacoes.push(r);
+                }
+            }
+            TabelaPareamento {
+                base,
+                estab,
+                quebra: pa.quebra,
+                energia_ativacao: pa.energia_ativacao,
+                empilhamento: pa.empilhamento,
+                estabilizadores: pa
+                    .estabilizadores
+                    .iter()
+                    .map(|(e, &v)| (indice_cat[idx(e) as usize] as usize, v))
+                    .collect(),
+                mola: pa.mola,
+                aquecimento_secagem: pa.aquecimento_secagem,
+                temperatura_referencia: cfg.fisica.temperatura_referencia,
+            }
+        });
         assert!(reacoes.len() < u16::MAX as usize, "reações demais");
         let mut mobilidade = vec![1.0f32; super::config::ZONAS.len() * n];
         for (z, nome) in super::config::ZONAS.iter().enumerate() {
@@ -306,6 +416,7 @@ impl Tabelas {
             sumidouro,
             e_ligacao,
             mobilidade,
+            par,
         }
     }
 
@@ -321,6 +432,12 @@ impl Tabelas {
     pub fn ligacao(&self, a: u8, b: u8) -> Option<usize> {
         let k = self.tipo_lig[a as usize * self.n + b as usize];
         (k != u8::MAX).then_some(k as usize)
+    }
+
+    /// Se a ligação entre as espécies `a` e `b` é dirigida.
+    #[inline(always)]
+    pub fn dirigida(&self, a: u8, b: u8) -> bool {
+        self.ligacao(a, b).is_some_and(|k| self.ligs[k].dirigida)
     }
 
     pub fn tem_par(&self, a: u8, b: u8) -> bool {

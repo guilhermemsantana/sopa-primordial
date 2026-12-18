@@ -202,6 +202,15 @@ impl Ambiente {
         [c % self.colunas, (c % plano) / self.colunas, c / plano]
     }
 
+    /// Quão seca está a célula da poça agora: 0 molhada, 1 no mínimo de água.
+    pub fn secura(&self, c: usize) -> f32 {
+        let base = self.agua_base[c];
+        if base <= self.agua_min {
+            return 0.0;
+        }
+        ((base - self.agua[c]) / (base - self.agua_min)).clamp(0.0, 1.0)
+    }
+
     /// Atualiza a água das poças para o tick: cosseno entre a base (molhado) e o mínimo.
     pub fn atualizar(&mut self, tick: u64) {
         let fase = (tick % self.periodo as u64) as f32 / self.periodo as f32;
