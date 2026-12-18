@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 
 // Campos novos são omitidos quando vazios: assim o JSON (e o hash) de mundos
 // criados antes deles não muda.
+fn e_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
 fn e_zero_u8(v: &u8) -> bool {
     *v == 0
 }
@@ -152,6 +156,15 @@ pub struct CfgPareamento {
     /// fita não pareiam com outras moléculas enquanto o grampo não derrete.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grampo: Option<CfgGrampo>,
+    /// Multiplica a hidrólise de ligações com as duas bases numa hélice
+    /// (pareadas com outra fita ou na haste de um grampo). 1 = sem proteção.
+    #[serde(default = "um", skip_serializing_if = "e_um")]
+    pub protecao_helice: f32,
+    /// Comprimento máximo da fita mais curta numa ligação por molde (0 = sem
+    /// limite). A cópia sem enzima cresce por monômeros e oligos curtos
+    /// ativados; duas fitas longas raramente se alinham ponta com ponta.
+    #[serde(default, skip_serializing_if = "e_zero_u32")]
+    pub extensao_molde: u32,
     pub justificativa: String,
 }
 
@@ -662,7 +675,9 @@ impl ConfigQuimica {
             && pa.estabilizadores.values().all(|&v| faixa(v, 0.0, 10.0))
             && faixa(pa.mola, 0.0, 200.0)
             && faixa(pa.aquecimento_secagem, 0.0, 100.0)
-            && faixa(pa.fator_molde, 1.0, 1e4)
+            && faixa(pa.fator_molde, 1.0, 1e6)
+            && faixa(pa.protecao_helice, 0.0, 1.0)
+            && pa.extensao_molde <= 1000
             && pa
                 .grampo
                 .as_ref()
@@ -757,9 +772,9 @@ impl ConfigQuimica {
                     c.nome
                 )));
             }
-            if c.contas.len() < 2 || c.contas.len() > 16 {
+            if c.contas.len() < 2 || c.contas.len() > 32 {
                 return Err(ErroConfig::Outro(format!(
-                    "composto {}: 2 a 16 contas",
+                    "composto {}: 2 a 32 contas",
                     c.nome
                 )));
             }

@@ -37,6 +37,10 @@ pub struct Registro {
     pub ribozima: Option<u8>,
     /// Cópias livres desta sequência vivas agora.
     pub vivas: u32,
+    /// Fita do pai que mudou depois de pronta (ganhou ou perdeu letras nas
+    /// pontas, trocou uma base), sem ser copiada: mesma geração do pai.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub variante: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -98,7 +102,40 @@ impl Linhagens {
         {
             return Some(r.id);
         }
-        self.criar(cfg, pai, sequencia, ribozima, tick)
+        self.criar(cfg, pai, sequencia, ribozima, tick, false)
+    }
+
+    /// Registro de uma fita que era cópia de `base` e mudou sem ser copiada
+    /// (uma letra a mais na ponta, um pedaço hidrolisado). Fica na família e
+    /// na geração de `base`; a próxima cópia dela conta uma geração a mais.
+    pub fn registrar_variante(
+        &mut self,
+        cfg: &CfgLinhagens,
+        base: u32,
+        sequencia: String,
+        ribozima: Option<u8>,
+        tick: u64,
+    ) -> Option<u32> {
+        // Variante de variante descende do mesmo registro original.
+        let mut b = self.registro(base)?;
+        while b.variante {
+            match b.pai.and_then(|p| self.registro(p)) {
+                Some(x) => b = x,
+                None => break,
+            }
+        }
+        if b.sequencia == sequencia {
+            return Some(b.id);
+        }
+        let pai = Some(b.id);
+        if let Some(r) = self
+            .registros
+            .iter()
+            .find(|r| r.variante && r.pai == pai && r.sequencia == sequencia)
+        {
+            return Some(r.id);
+        }
+        self.criar(cfg, pai, sequencia, ribozima, tick, true)
     }
 
     /// Cria um registro novo (raiz se `pai` é None). Devolve None no limite.
@@ -109,6 +146,7 @@ impl Linhagens {
         sequencia: String,
         ribozima: Option<u8>,
         tick: u64,
+        variante: bool,
     ) -> Option<u32> {
         if self.registros.len() as u32 >= cfg.maximo_registros {
             self.podar(cfg);
@@ -119,7 +157,7 @@ impl Linhagens {
         let id = self.proximo_id;
         self.proximo_id += 1;
         let (familia, geracao) = match pai.and_then(|p| self.registro(p)) {
-            Some(r) => (r.familia, r.geracao + 1),
+            Some(r) => (r.familia, r.geracao + u32::from(!variante)),
             None => (id, 0),
         };
         self.registros.push(Registro {
@@ -131,6 +169,7 @@ impl Linhagens {
             nascimento: tick,
             ribozima,
             vivas: 0,
+            variante,
         });
         Some(id)
     }

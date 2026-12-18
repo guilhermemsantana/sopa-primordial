@@ -700,13 +700,25 @@ impl Quimica {
                 vivas[k] += 1;
                 continue;
             }
-            let Some(molde) = self.pai_da_copia(&fita, &seq, cfg) else {
-                continue;
+            // Cópia nova de um molde, ou uma cópia já registrada que mudou
+            // (variante: continua na família, na mesma geração).
+            let pai = self.pai_da_copia(&fita, &seq, cfg);
+            let base = match (pai, l) {
+                (None, Some((id, n))) if n >= minimo && id != NENHUM => Some(id),
+                _ => None,
             };
+            if pai.is_none() && base.is_none() {
+                continue;
+            }
             let lin = &mut self.estado.linhagens;
             // No limite, `registrar` poda registros antigos: aí a ordem muda.
             let podou = lin.registros.len() as u32 >= cfg.maximo_registros;
-            if let Some(id) = lin.registrar(cfg, Some(molde), seq, ribo, tick) {
+            let novo = match (pai, base) {
+                (Some(m), _) => lin.registrar(cfg, Some(m), seq, ribo, tick),
+                (None, Some(b)) => lin.registrar_variante(cfg, b, seq, ribo, tick),
+                _ => None,
+            };
+            if let Some(id) = novo {
                 for &k in &fita {
                     self.origem[k][0] = id;
                 }
@@ -827,6 +839,13 @@ impl Quimica {
             if self.lig[j][ligacoes::SEGUINTE] != NENHUMA
                 || self.lig[i][ligacoes::ANTERIOR] != NENHUMA
                 || ligacoes::mesma_molecula(&self.lig, i, j)
+            {
+                continue;
+            }
+            let ext = self.tab.par.as_ref().map_or(0, |t| t.extensao_molde) as usize;
+            if ext > 0
+                && ponta(&self.lig, i, ligacoes::SEGUINTE, ext) > ext
+                && ponta(&self.lig, j, ligacoes::ANTERIOR, ext) > ext
             {
                 continue;
             }
@@ -966,9 +985,21 @@ impl Quimica {
                 };
                 let r = self.tab.ligs[k].r_quebra as usize;
                 let c = self.amb.celula(p.x[i], p.y[i], p.z[i]);
-                let prob = self.tab.prob[r * nc + c];
+                let mut prob = self.tab.prob[r * nc + c];
                 if prob <= 0.0 {
                     continue;
+                }
+                // Numa hélice (dupla com outra fita ou haste de grampo) a
+                // espinha fica rígida e a hidrólise quase não acontece.
+                if self.tab.ligs[k].dirigida
+                    && let Some(t) = &self.tab.par
+                    && t.protecao_helice < 1.0
+                {
+                    let presa =
+                        |x: usize| self.par[x] != NENHUMA || self.dobrada.get(x) == Some(&true);
+                    if presa(i) && presa(j) {
+                        prob *= t.protecao_helice;
+                    }
                 }
                 let u = rng::uniforme(rng::par(
                     semente,
@@ -1352,4 +1383,19 @@ const HELICE_MINIMA: usize = 3;
 struct Dobra {
     ribozima: Option<u8>,
     haste: Vec<bool>,
+}
+
+/// Letras da fita a partir de `i` andando na direção `lado`, contando até
+/// `limite + 1` no máximo.
+fn ponta(lig: &[[u32; 2]], i: usize, lado: usize, limite: usize) -> usize {
+    let (mut n, mut k) = (1, i);
+    while n <= limite {
+        let prox = lig[k][lado];
+        if prox == NENHUMA {
+            break;
+        }
+        k = prox as usize;
+        n += 1;
+    }
+    n
 }

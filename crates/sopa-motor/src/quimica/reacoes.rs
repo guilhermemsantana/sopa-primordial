@@ -107,6 +107,9 @@ pub struct TabelaPareamento {
     pub temperatura_referencia: f32,
     /// (haste mínima, temperatura de fusão) do grampo, se há competição.
     pub grampo: Option<(usize, f32)>,
+    /// Multiplica a hidrólise de ligações dentro de hélices (1 = sem proteção).
+    pub protecao_helice: f32,
+    pub extensao_molde: u32,
 }
 
 impl TabelaPareamento {
@@ -365,6 +368,8 @@ impl Tabelas {
                 aquecimento_secagem: pa.aquecimento_secagem,
                 temperatura_referencia: cfg.fisica.temperatura_referencia,
                 grampo: pa.grampo.as_ref().map(|g| (g.haste_min as usize, g.fusao)),
+                protecao_helice: pa.protecao_helice,
+                extensao_molde: pa.extensao_molde,
             }
         });
         assert!(reacoes.len() < u16::MAX as usize, "reações demais");

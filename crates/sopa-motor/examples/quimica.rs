@@ -133,11 +133,17 @@ fn main() {
                         })
                         .collect();
                     let melhor = lin.familias.iter().max_by_key(|f| (f.vivas, f.geracao_max));
+                    let mais_velha = lin
+                        .familias
+                        .iter()
+                        .filter(|f| f.vivas > 0)
+                        .max_by_key(|f| (f.geracao_max, f.vivas));
                     println!(
-                        "  replicadores: ribozimas ativas {ativas:?} | {} registros, {} famílias | melhor {:?} | transição {:?}",
+                        "  replicadores: ribozimas ativas {ativas:?} | {} registros, {} famílias | mais cópias {:?} | geração mais alta viva {:?} | transição {:?}",
                         lin.registros.len(),
                         lin.familias.len(),
                         melhor.map(|f| (f.raiz, f.vivas, f.geracao_max, f.viva_desde)),
+                        mais_velha.map(|f| (f.raiz, f.vivas, f.geracao_max, f.viva_desde)),
                         lin.transicao
                     );
                     println!(

@@ -94,11 +94,9 @@ fn fitas_injetadas_tem_sentido_e_sequencia() {
 /// Bancada só com cópia guiada: a ligação livre fica 100x mais rara e o fator
 /// do molde 100x maior, então a taxa guiada é a mesma do mundo padrão.
 fn bancada_copia(molde: &str) -> ConfigQuimica {
-    let mut cfg = bancada(298.0, molde, 30, 150);
-    let k = cfg.ligacoes.iter().position(|l| l.dirigida).unwrap();
-    cfg.ligacoes[k].formacao.as_mut().unwrap().probabilidade *= 0.01;
-    cfg.pareamento.as_mut().unwrap().fator_molde *= 100.0;
-    cfg
+    // As taxas da configuração já separam bem a ligação livre (lenta) da
+    // ligação por molde (rápida).
+    bancada(298.0, molde, 30, 150)
 }
 
 /// Fitas novas (≥ 3 letras, diferentes do molde), da ponta 5' para a 3'.
@@ -123,7 +121,8 @@ fn molde_guia_copias_complementares() {
     let fiel = cp.ligacoes_molde_corretas as f64 / cp.ligacoes_molde.max(1) as f64;
     let comp = complemento(molde);
     let novas = fitas_novas(&m, molde);
-    let certos = novas.iter().filter(|s| comp.contains(s.as_str())).count();
+    // Certa: trecho do complemento com no máximo uma letra trocada.
+    let certos = novas.iter().filter(|s| quase_trecho(s, &comp)).count();
     println!(
         "pares {} soltos {} molde {} fiel {fiel:.3} fitas {} certas {certos}",
         cp.formados,
@@ -317,7 +316,10 @@ fn rodar_ciclos(cfg: ConfigQuimica, ticks: u64, frio: u64, quente: u64, t_quente
 fn linhagens_registram_quem_copiou_quem() {
     // Sem grampos e diferente do próprio complemento.
     let molde = "GAAGACAGUC";
-    let m = rodar_ciclos(bancada_copia(molde), 12000, 1500, 100, 345.0);
+    // Fitas duram muito (hidrólise lenta): sem reciclagem, a bancada precisa
+    // de mais nucleotídeos soltos para as cópias.
+    let cfg = bancada(298.0, molde, 30, 600);
+    let m = rodar_ciclos(cfg, 12000, 1500, 100, 345.0);
     let lin = &m.quimica.as_ref().unwrap().estado.linhagens;
     let raizes: Vec<_> = lin.registros.iter().filter(|r| r.pai.is_none()).collect();
     let filhos: Vec<_> = lin.registros.iter().filter(|r| r.pai.is_some()).collect();
@@ -341,16 +343,21 @@ fn linhagens_registram_quem_copiou_quem() {
         );
     }
     assert!(raizes.iter().any(|r| r.sequencia == molde));
-    assert!(filhos.len() >= 3, "poucas cópias registradas");
+    let copias = filhos.iter().filter(|f| !f.variante).count();
+    assert!(copias >= 3, "poucas cópias registradas: {copias}");
     for f in &filhos {
         let pai = lin.registro(f.pai.unwrap()).unwrap();
-        assert_eq!(f.geracao, pai.geracao + 1);
+        // Variante: a cópia que mudou depois de pronta fica na geração do pai.
+        assert_eq!(f.geracao, pai.geracao + u32::from(!f.variante));
         assert_eq!(f.familia, pai.familia);
     }
     // A maioria das cópias de primeira geração da raiz é um trecho do
     // complemento dela, com no máximo um erro de cópia.
     let raiz = raizes.iter().find(|r| r.sequencia == molde).unwrap();
-    let g1: Vec<_> = filhos.iter().filter(|f| f.pai == Some(raiz.id)).collect();
+    let g1: Vec<_> = filhos
+        .iter()
+        .filter(|f| f.pai == Some(raiz.id) && !f.variante)
+        .collect();
     let comp = complemento(molde);
     let certas = g1
         .iter()
@@ -366,4 +373,117 @@ fn quase_trecho(s: &str, alvo: &str) -> bool {
         && alvo
             .windows(s.len())
             .any(|w| w.iter().zip(s).filter(|(a, b)| a != b).count() <= 1)
+}
+
+/// Diagnóstico de calibração: bancada que imita uma poça (ciclos de calor)
+/// semeada com ligases. `CICLO=ticks,frio,quente,t_quente` e `T_FRIO`.
+#[test]
+#[ignore]
+fn diagnostico_replicadores() {
+    let v = |k: &str, d: f32| {
+        std::env::var(k)
+            .ok()
+            .and_then(|x| x.parse().ok())
+            .unwrap_or(d)
+    };
+    let ticks = v("TICKS", 20000.0) as u64;
+    let (frio, quente, tq, tf) = (
+        v("FRIO", 1200.0) as u64,
+        v("QUENTE", 600.0) as u64,
+        v("TQ", 345.0),
+        v("TF", 315.0),
+    );
+    let semente = std::env::var("SEED").unwrap_or(LIGASE.into());
+    let mut cfg = com_fitas(
+        bancada(tf, "GCAUGCAUGC", 0, v("MONO", 200.0) as u32),
+        "rib",
+        &semente,
+        v("RIB", 60.0) as u32,
+    );
+    cfg.inicial.retain(|i| i.especie != "molde");
+    let k = cfg.ligacoes.iter().position(|l| l.dirigida).unwrap();
+    cfg.ligacoes[k].formacao.as_mut().unwrap().probabilidade *= v("FORM", 1.0);
+    cfg.ligacoes[k].quebra.probabilidade *= v("HIDR", 1.0);
+    cfg.pareamento.as_mut().unwrap().fator_molde *= v("FMOLDE", 1.0);
+    cfg.pareamento.as_mut().unwrap().extensao_molde = v("EXT", 0.0) as u32;
+    if let Some(g) = cfg.pareamento.as_mut().unwrap().grampo.as_mut() {
+        g.fusao = v("FUSAO", g.fusao);
+    }
+    if let Some(l) = cfg.linhagens.as_mut() {
+        l.fracao_minima = v("FRAC", l.fracao_minima);
+        l.comprimento_minimo = v("CMIN", l.comprimento_minimo as f32) as u32;
+    }
+    let inj = v("INJ", 0.0);
+    if inj > 0.0 {
+        for e in ["AMP", "GMP", "CMP", "UMP"] {
+            cfg.injecoes.push(sopa_motor::quimica::config::Injecao {
+                especie: e.into(),
+                zona: "uniforme".into(),
+                taxa: inj,
+                justificativa: "bancada".into(),
+            });
+        }
+    }
+    let mut m = Mundo::quimico(cfg).unwrap();
+    for t in 0..ticks {
+        let temp = if t % (frio + quente) < frio { tf } else { tq };
+        m.quimica.as_mut().unwrap().amb.temperatura.fill(temp);
+        m.passo();
+        if (t + 1) % 2000 == 0 {
+            let q = m.quimica.as_ref().unwrap();
+            let lin = &q.estado.linhagens;
+            let mut seqs = std::collections::BTreeMap::new();
+            for i in 0..m.p.len() {
+                if m.p.tipo[i] != u8::MAX
+                    && q.lig[i][ligacoes::ANTERIOR] == NENHUMA
+                    && q.lig[i][ligacoes::SEGUINTE] != NENHUMA
+                {
+                    let s = q.sequencia(&m.p, i);
+                    if s.len() >= 6 {
+                        *seqs.entry(s).or_insert(0) += 1;
+                    }
+                }
+            }
+            let mut top: Vec<_> = seqs.into_iter().collect();
+            top.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+            top.truncate(6);
+            let ativas = q
+                .tab
+                .contagem_ribo
+                .iter()
+                .take(q.tab.num_celulas)
+                .filter(|&&x| x > 0)
+                .count();
+            let gmax = lin.familias.iter().map(|f| (f.geracao_max, f.vivas)).max();
+            let mut por_ger = [(0u32, 0u32); 5];
+            for r in &lin.registros {
+                let g = (r.geracao as usize).min(4);
+                por_ger[g].0 += 1;
+                por_ger[g].1 += r.vivas;
+            }
+            println!("   (registros, vivas) por geração: {por_ger:?}");
+            if std::env::var("G").is_ok() {
+                for r in lin.registros.iter().filter(|r| r.geracao >= 1).take(40) {
+                    println!(
+                        "     g{} {} var={} vivas {} pai {:?}",
+                        r.geracao,
+                        r.sequencia,
+                        r.variante,
+                        r.vivas,
+                        r.pai
+                            .and_then(|p| lin.registro(p))
+                            .map(|x| x.sequencia.clone())
+                    );
+                }
+            }
+            println!(
+                "t {} | molde {} | ligases ativas {ativas} | registros {} famílias {} | (gmax,vivas) {gmax:?} | transição {:?}\n   {top:?}",
+                t + 1,
+                q.estado.pareamento.ligacoes_molde,
+                lin.registros.len(),
+                lin.familias.len(),
+                lin.transicao
+            );
+        }
+    }
 }

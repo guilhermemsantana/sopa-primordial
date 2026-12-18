@@ -90,6 +90,11 @@ fn hidrolise_de_dimero_e_mais_frequente_em_agua_livre() {
         });
         for l in &mut c.ligacoes {
             l.formacao = None;
+            // A taxa base calibrada é lenta (fitas longas duram); aqui só
+            // interessa a dependência da água, então a base sobe para 3e-5.
+            if l.dirigida {
+                l.quebra.probabilidade = 3e-5;
+            }
         }
         c
     };
